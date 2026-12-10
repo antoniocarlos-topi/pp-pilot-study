@@ -176,6 +176,16 @@ export const INITIAL_DISCIPLINES_SEED: SeedDiscipline[] = [
             description: "Porte obrigatório (CM, CA, NSCA/Manual de Voo, Diário de Bordo, Apólice RETA, licença, CMA, CIV) e deveres pré-voo segundo RBAC 91.",
             validation_status: "confirmed_official",
           },
+          {
+            title: "Proficiência Linguística (ICAO) e Restrições de Idade (RBAC 61)",
+            description: "Níveis de proficiência linguística (ex.: Nível 4 operacional) em operações internacionais e limites aplicáveis a partir dos 60 anos.",
+            validation_status: "confirmed_official",
+          },
+          {
+            title: "Direito Privado Internacional (Varsóvia, Montreal 1999 e Roma)",
+            description: "Responsabilidade civil por passageiros, bagagens, cargas e danos causados a terceiros na superfície, além da Facilitação (Anexo 9).",
+            validation_status: "confirmed_official",
+          },
         ],
       },
       {
@@ -529,6 +539,11 @@ export const INITIAL_DISCIPLINES_SEED: SeedDiscipline[] = [
             validation_status: "confirmed_official",
           },
           {
+            title: "Alísios, Zona de Convergência Intertropical (ZCIT) e Jatos em Altitude",
+            description: "Células tropicais de circulação, encontro dos alísios na ZCIT e noções sobre correntes de jato no tempo brasileiro.",
+            validation_status: "confirmed_official",
+          },
+          {
             title: "Turbulência Mecânica, Convectiva, Orográfica e de Céu Claro (CAT)",
             description: "Causas, ondas orográficas com nuvens lenticulares, esteira de aeronaves e cuidados operacionais.",
             validation_status: "confirmed_official",
@@ -809,6 +824,11 @@ export const INITIAL_DISCIPLINES_SEED: SeedDiscipline[] = [
           {
             title: "Preenchimento da Planilha de Navegação (Pé-de-Galinha)",
             description: "Cálculo passo a passo de subida, cruzeiro e descida (TOV, ETE, ETA, combustíveis por perna e proa magnética).",
+            validation_status: "confirmed_official",
+          },
+          {
+            title: "Perfil de Subida e Descida (TOC, TOD e Distâncias/Consumos)",
+            description: "Cálculo de tempo, razão e distância até o topo de subida (TOC) e ponto ideal de descida (TOD) para o nível de cruzeiro VFR.",
             validation_status: "confirmed_official",
           },
           {
