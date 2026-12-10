@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:pages": "node -e \"process.env.GITHUB_PAGES='true'; if (!process.env.NEXT_PUBLIC_BASE_PATH) process.env.NEXT_PUBLIC_BASE_PATH='/pp-pilot-study'; require('child_process').execSync('npx next build', {stdio:'inherit'}); require('child_process').execSync('node scripts/fix-static-export-rsc.mjs', {stdio:'inherit'})\"",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },

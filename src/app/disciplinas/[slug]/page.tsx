@@ -1,24 +1,11 @@
 import React from "react";
-import { notFound } from "next/navigation";
-import { AuthenticatedShell } from "@/components/AuthenticatedShell";
-import { DisciplineDetailClient } from "@/components/DisciplinesClient";
+import { INITIAL_DISCIPLINES_SEED } from "@/data/anac-syllabus-seed";
+import { DisciplineSlugView } from "@/components/DisciplineSlugView";
 
-export default async function DisciplineDetailPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
-  const { slug } = await params;
+export function generateStaticParams() {
+  return INITIAL_DISCIPLINES_SEED.map((d) => ({ slug: d.slug }));
+}
 
-  return (
-    <AuthenticatedShell>
-      {(snapshot) => {
-        const disc = snapshot.disciplines.find((d) => d.slug === slug);
-        if (!disc) {
-          notFound();
-        }
-        return <DisciplineDetailClient snapshot={snapshot} discipline={disc} />;
-      }}
-    </AuthenticatedShell>
-  );
+export default function DisciplineDetailPage() {
+  return <DisciplineSlugView />;
 }

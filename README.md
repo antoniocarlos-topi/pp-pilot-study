@@ -94,17 +94,30 @@ Estrutura de camadas:
    ```
    Acesse `http://localhost:3000`. Se `.env.local` ainda não estiver configurado, a aplicação exibirá automaticamente a página de orientação `/configurar-supabase`.
 
-5. **Executar lint, checagem de tipos, testes e build de produção:**
+5. **Executar lint, checagem de tipos, testes e builds (local e GitHub Pages):**
    ```bash
    npm run lint
    npm run typecheck
    npm test
    npm run build
+   npm run build:pages
    ```
+
+## 4. Publicação no GitHub Pages (`github.io`)
+
+O repositório inclui exportação estática configurada (`output: "export"` via `npm run build:pages`, `public/.nojekyll`, `scripts/fix-static-export-rsc.mjs`) e o workflow automático [.github/workflows/deploy-pages.yml](.github/workflows/deploy-pages.yml).
+
+Para deixar o site no ar em `https://antoniocarlos-topi.github.io/pp-pilot-study/`:
+1. No GitHub (`Settings → Secrets and variables → Actions → Variables`), cadastre:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+2. No GitHub (`Settings → Pages → Build and deployment → Source`), selecione **GitHub Actions**.
+3. No painel **Actions**, execute (ou reexecute) o workflow **Deploy to GitHub Pages**.
+4. No Supabase Dashboard (`Authentication → URL Configuration → Redirect URLs`), inclua `https://antoniocarlos-topi.github.io/pp-pilot-study/**` caso utilize confirmação/links por e-mail.
 
 ---
 
-## 4. Limitações Conhecidas e Integrações Não Disponíveis
+## 5. Limitações Conhecidas e Integrações Não Disponíveis
 
 - **Aero Simulados:** Não há integração automática por API (não existe documentação/credencial pública oficial); todo registro de questões, simulados e créditos é feito manualmente pelo fluxo auditável da aplicação.
 - **Conteúdo programático granular:** A existência das 5 disciplinas e critérios do exame está confirmada na **IS 00-003H** da ANAC; os subtópicos didáticos iniciais são marcados como `pending_validation` para conferência contra o Apêndice D vigente e podem ser editados livremente pelo estudante.

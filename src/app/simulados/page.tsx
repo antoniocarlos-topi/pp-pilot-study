@@ -1,8 +1,10 @@
+"use client";
+
 import React from "react";
 import { AuthenticatedShell } from "@/components/AuthenticatedShell";
 import { SimuladosClient } from "@/components/SimuladosClient";
 
-export default async function SimuladosPage() {
+export default function SimuladosPage() {
   return (
     <AuthenticatedShell>
       {(snapshot) => <SimuladosClient snapshot={snapshot} />}

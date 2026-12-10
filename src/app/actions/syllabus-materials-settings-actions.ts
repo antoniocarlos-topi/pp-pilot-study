@@ -1,7 +1,5 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { notifyWorkspaceRefresh } from "@/lib/workspace-sync";
 import {
   materialInputSchema,
   settingsUpdateSchema,
@@ -10,7 +8,7 @@ import type { LearningStatus, ValidationStatus } from "@/types/domain";
 import type { ActionResult } from "./schedule-timer-actions";
 
 async function getAuthedClient() {
-  const supabase = await createSupabaseServerClient();
+  const supabase = createSupabaseBrowserClient();
   const {
     data: { user },
     error,
@@ -35,7 +33,7 @@ export async function createModuleAction(params: {
       validation_status: params.validation_status,
     });
     if (error) throw new Error(error.message);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao criar módulo." };
@@ -64,7 +62,7 @@ export async function createTopicAction(params: {
       confidence_level: "unknown",
     });
     if (error) throw new Error(error.message);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao criar assunto." };
@@ -99,7 +97,7 @@ export async function updateTopicAction(params: {
       .eq("user_id", user.id);
 
     if (error) throw new Error(error.message);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao atualizar assunto." };
@@ -125,7 +123,7 @@ export async function updateModuleAction(params: {
       .eq("id", params.moduleId)
       .eq("user_id", user.id);
     if (error) throw new Error(error.message);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao atualizar módulo." };
@@ -144,7 +142,7 @@ export async function toggleArchiveModuleAction(
       .eq("id", moduleId)
       .eq("user_id", user.id);
     if (error) throw new Error(error.message);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao arquivar/restaurar módulo." };
@@ -186,7 +184,7 @@ export async function createOrUpdateMaterialAction(
       if (error) throw new Error(error.message);
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao salvar material." };
@@ -231,7 +229,7 @@ export async function toggleArchiveMaterialAction(
       .eq("id", materialId)
       .eq("user_id", user.id);
     if (error) throw new Error(error.message);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao arquivar/restaurar material." };
@@ -303,7 +301,7 @@ export async function updateSettingsAction(
       }
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao salvar configurações." };

@@ -1,18 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plane } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useWorkspace } from "@/components/WorkspaceProvider";
 import { StatusBanner } from "@/components/ui/primitives";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { status, refreshWorkspace } = useWorkspace();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (status === "unconfigured") {
+      router.replace("/configurar-supabase");
+    } else if (status === "ready") {
+      router.replace("/");
+    }
+  }, [router, status]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -30,6 +40,7 @@ export default function LoginPage() {
         setBusy(false);
         return;
       }
+      await refreshWorkspace();
       router.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao autenticar.");

@@ -1,6 +1,5 @@
-import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { ensureWorkspaceInitialized } from "@/services/bootstrap-service";
 import type {
   AeroCreditMovement,
@@ -71,7 +70,7 @@ async function queryAllWorkspaceTables(supabase: SupabaseClient, userId: string)
 async function fetchWorkspaceSnapshotUncached(
   client?: SupabaseClient
 ): Promise<WorkspaceSnapshot | null> {
-  const supabase = client ?? (await createSupabaseServerClient());
+  const supabase = client ?? createSupabaseBrowserClient();
   const {
     data: { user },
     error: authErr,
@@ -178,13 +177,8 @@ async function fetchWorkspaceSnapshotUncached(
   };
 }
 
-const cachedServerFetch = cache(async () => fetchWorkspaceSnapshotUncached());
-
 export async function fetchWorkspaceSnapshot(
   client?: SupabaseClient
 ): Promise<WorkspaceSnapshot | null> {
-  if (client) {
-    return fetchWorkspaceSnapshotUncached(client);
-  }
-  return cachedServerFetch();
+  return fetchWorkspaceSnapshotUncached(client);
 }

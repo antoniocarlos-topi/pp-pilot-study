@@ -1,8 +1,10 @@
+"use client";
+
 import React from "react";
 import { AuthenticatedShell } from "@/components/AuthenticatedShell";
 import { LibraryClient } from "@/components/LibraryClient";
 
-export default async function BibliotecaPage() {
+export default function BibliotecaPage() {
   return (
     <AuthenticatedShell>
       {(snapshot) => <LibraryClient snapshot={snapshot} />}

@@ -1,20 +1,30 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plane } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useWorkspace } from "@/components/WorkspaceProvider";
 import { StatusBanner } from "@/components/ui/primitives";
 
 export default function CadastroPage() {
   const router = useRouter();
+  const { status, refreshWorkspace } = useWorkspace();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (status === "unconfigured") {
+      router.replace("/configurar-supabase");
+    } else if (status === "ready") {
+      router.replace("/");
+    }
+  }, [router, status]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -30,10 +40,12 @@ export default function CadastroPage() {
 
     try {
       const supabase = createSupabaseBrowserClient();
+      const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
       const { data, error: signErr } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
+          emailRedirectTo: `${window.location.origin}${basePath}/auth/callback/`,
           data: { full_name: fullName.trim() || "Estudante PP" },
         },
       });
@@ -44,6 +56,7 @@ export default function CadastroPage() {
       }
 
       if (data.session) {
+        await refreshWorkspace();
         router.replace("/");
       } else {
         setInfo(

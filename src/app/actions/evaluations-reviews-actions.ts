@@ -1,7 +1,5 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { notifyWorkspaceRefresh } from "@/lib/workspace-sync";
 import {
   prepareFullMockExam,
   prepareManualEvaluation,
@@ -23,7 +21,7 @@ import type {
 import type { ActionResult } from "./schedule-timer-actions";
 
 async function getAuthedClient() {
-  const supabase = await createSupabaseServerClient();
+  const supabase = createSupabaseBrowserClient();
   const {
     data: { user },
     error,
@@ -106,7 +104,7 @@ export async function recordManualEvaluationAction(
       }
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: inserted };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao registrar avaliação." };
@@ -129,7 +127,7 @@ export async function updateEvaluationAction(
 
     if (error) throw new Error(error.message);
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao atualizar registro." };
@@ -167,7 +165,7 @@ export async function deleteEvaluationAction(
       });
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao excluir registro." };
@@ -232,7 +230,7 @@ export async function recordFullMockExamAction(
       }
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: exam };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao registrar simulado completo." };
@@ -253,7 +251,7 @@ export async function recordCreditMovementAction(payload: unknown): Promise<Acti
 
     if (error) throw new Error(error.message);
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao movimentar créditos." };
@@ -304,7 +302,7 @@ export async function createReviewAction(params: {
       .eq("id", params.topic_id)
       .eq("user_id", user.id);
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: rev };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao agendar revisão." };
@@ -421,7 +419,7 @@ export async function completeReviewAction(params: {
       .eq("id", review.topic_id)
       .eq("user_id", user.id);
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: decision };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao concluir revisão." };
@@ -474,7 +472,7 @@ export async function rescheduleOrCancelReviewAction(params: {
       notes: params.notes ?? null,
     });
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao atualizar revisão." };
@@ -542,7 +540,7 @@ export async function generateWeeklyAdaptationAction(dateKey?: string): Promise<
 
     if (error) throw new Error(error.message);
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: saved };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao gerar análise semanal." };

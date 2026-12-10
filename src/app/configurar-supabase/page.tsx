@@ -1,4 +1,5 @@
 import React from "react";
+import Link from "next/link";
 import { Database, KeyRound, ShieldCheck } from "lucide-react";
 import { getSupabaseEnvStatus } from "@/lib/env";
 
@@ -25,7 +26,12 @@ export default function ConfigurarSupabasePage() {
         <div className="rounded-xl border border-slate-800 bg-[#070b14] p-4 space-y-2 text-xs text-slate-300">
           <p className="font-semibold text-amber-300">Status atual das variáveis:</p>
           {env.configured ? (
-            <p className="text-emerald-300">Variáveis configuradas! Acesse /login para entrar.</p>
+            <p className="text-emerald-300">
+              Variáveis configuradas!{" "}
+              <Link href="/login" className="underline font-semibold">
+                Acesse /login para entrar.
+              </Link>
+            </p>
           ) : (
             <ul className="list-disc pl-5 space-y-1 text-slate-300">
               {env.errors.map((e, i) => (
@@ -65,6 +71,10 @@ export default function ConfigurarSupabasePage() {
               e{" "}
               <code className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-200 break-all">
                 supabase/migrations/202612080003_storage_and_polish.sql
+              </code>{" "}
+              e{" "}
+              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-200 break-all">
+                supabase/migrations/202612090001_perf_indexes.sql
               </code>{" "}
               no SQL Editor (ou via Supabase CLI).
             </li>

@@ -1,7 +1,5 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { notifyWorkspaceRefresh } from "@/lib/workspace-sync";
 import {
   SCHEDULE_ALGORITHM_VERSION,
   generateAdaptiveSchedule,
@@ -36,7 +34,7 @@ export interface ActionResult<T = unknown> {
 }
 
 async function getAuthedClient() {
-  const supabase = await createSupabaseServerClient();
+  const supabase = createSupabaseBrowserClient();
   const {
     data: { user },
     error,
@@ -156,7 +154,7 @@ export async function generateScheduleAction(params: {
       reason: generation.summary,
     });
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return {
       ok: true,
       data: { count: generation.activities.length, summary: generation.summary },
@@ -204,7 +202,7 @@ export async function updateActivityStatusAction(params: {
       reason: params.changeNotes ?? null,
     });
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao atualizar atividade." };
@@ -239,7 +237,7 @@ export async function skipMultipleActivitiesAction(params: {
       reason: params.changeNotes,
     });
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao descartar atividades." };
@@ -323,7 +321,7 @@ export async function rescheduleActivityAction(params: {
       reason: params.reason ?? "Reagendamento manual",
     });
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao reagendar." };
@@ -357,7 +355,7 @@ export async function updateActivityDetailsAction(params: {
       .eq("user_id", user.id);
 
     if (error) throw new Error(error.message);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao atualizar detalhes." };
@@ -464,7 +462,7 @@ export async function updateAndRescheduleActivityAction(params: {
       reason: params.reason ?? "Alterada pelo calendário",
     });
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao atualizar atividade." };
@@ -521,7 +519,7 @@ export async function createManualActivityAction(params: {
 
     if (error) throw new Error(error.message);
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao criar atividade." };
@@ -582,7 +580,7 @@ export async function startSessionAction(params: {
         .eq("user_id", user.id);
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: inserted as StudySession };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao iniciar sessão." };
@@ -618,7 +616,7 @@ export async function pauseSessionAction(sessionId: string): Promise<ActionResul
     if (updErr) throw new Error(updErr.message);
 
     await supabase.from("session_events").insert(event);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: updated as StudySession };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao pausar sessão." };
@@ -666,7 +664,7 @@ export async function resumeSessionAction(sessionId: string): Promise<ActionResu
     if (updErr) throw new Error(updErr.message);
 
     await supabase.from("session_events").insert(event);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: updated as StudySession };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao retomar sessão." };
@@ -804,7 +802,7 @@ export async function completeSessionAction(
       }
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: updated as StudySession };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao finalizar sessão." };
@@ -850,7 +848,7 @@ export async function resetSessionAction(
     if (updErr) throw new Error(updErr.message);
 
     await supabase.from("session_events").insert(event);
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true, data: updated as StudySession };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao reiniciar sessão." };
@@ -900,7 +898,7 @@ export async function cancelSessionAction(
         .eq("user_id", user.id);
     }
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao cancelar sessão." };
@@ -957,7 +955,7 @@ export async function adjustSessionDurationAction(params: {
       reason: params.reason,
     });
 
-    revalidatePath("/", "layout");
+    notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao ajustar duração." };
