@@ -1,12 +1,31 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { CalendarPlus, RefreshCw, Sparkles } from "lucide-react";
 import {
+  ArrowDown,
+  ArrowUp,
+  CalendarPlus,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import {
+  clearScheduleAction,
+  deleteActivityAction,
+  deleteDayActivitiesAction,
   generateScheduleAction,
   skipMultipleActivitiesAction,
+  startSessionAction,
+  swapScheduleActivitySlotsAction,
+  updateActivityStatusAction,
 } from "@/app/actions/schedule-timer-actions";
-import { ACTIVITY_STATUS_LABELS } from "@/lib/labels";
+import { ACTIVITY_STATUS_LABELS, ACTIVITY_TYPE_LABELS } from "@/lib/labels";
 import { generateWeeklyAdaptationAction } from "@/app/actions/evaluations-reviews-actions";
 import {
   computeDisciplinePriorities,
@@ -17,17 +36,46 @@ import {
   formatDateBR,
   formatDurationMinutes,
   formatTime24h,
+  getWeekdayFromDateKey,
   toDateKeyInTimezone,
 } from "@/lib/timezone";
-import { Badge, Card, EmptyState, StatusBanner } from "@/components/ui/primitives";
+import { ActivityEditorModal } from "@/components/ActivityEditorModal";
+import { Badge, Card, ConfirmModal, EmptyState, StatusBanner } from "@/components/ui/primitives";
 import type { WorkspaceSnapshot } from "@/services/workspace-data";
+import type { ScheduleActivity } from "@/types/domain";
+
+const WEEKDAY_NAMES_PT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
 export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const tz = snapshot.profile.timezone;
   const todayKey = useMemo(() => toDateKeyInTimezone(new Date(), tz), [tz]);
-  const { weekStart, weekEnd } = getWeekBounds(todayKey, tz);
+  const baseWeekStart = useMemo(() => getWeekBounds(todayKey, tz).weekStart, [todayKey, tz]);
+
+  const [weekOffset, setWeekOffset] = useState(0);
+  const weekStart = useMemo(
+    () => addDaysToDateKey(baseWeekStart, weekOffset * 7),
+    [baseWeekStart, weekOffset]
+  );
+  const weekEnd = useMemo(() => addDaysToDateKey(weekStart, 6), [weekStart]);
+
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "success" | "error" | "info"; message: string } | null>(null);
+
+  const [editorState, setEditorState] = useState<{
+    open: boolean;
+    mode: "create" | "edit";
+    activity: ScheduleActivity | null;
+    initialDateKey: string;
+  }>({
+    open: false,
+    mode: "create",
+    activity: null,
+    initialDateKey: todayKey,
+  });
+
+  const [deletingActivity, setDeletingActivity] = useState<ScheduleActivity | null>(null);
+  const [clearingDayKey, setClearingDayKey] = useState<string | null>(null);
+  const [clearModalOpen, setClearModalOpen] = useState(false);
 
   const priorities = useMemo(
     () =>
@@ -45,17 +93,16 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
 
   const weekActivities = useMemo(
     () =>
-      snapshot.activities.filter(
-        (a) => a.activity_date >= weekStart && a.activity_date <= addDaysToDateKey(weekStart, 6)
-      ),
-    [snapshot.activities, weekStart]
+      snapshot.activities
+        .filter((a) => a.activity_date >= weekStart && a.activity_date <= weekEnd)
+        .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime()),
+    [snapshot.activities, weekStart, weekEnd]
   );
 
   const groupedByDate = useMemo(() => {
-    const map = new Map<string, typeof weekActivities>();
+    const map = new Map<string, ScheduleActivity[]>();
     for (let i = 0; i < 7; i++) {
-      const k = addDaysToDateKey(weekStart, i);
-      map.set(k, []);
+      map.set(addDaysToDateKey(weekStart, i), []);
     }
     for (const act of weekActivities) {
       const arr = map.get(act.activity_date) ?? [];
@@ -76,16 +123,38 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     [snapshot.activities, todayKey]
   );
 
+  const hasOpenSession = snapshot.sessions.some(
+    (s) => s.status === "running" || s.status === "paused"
+  );
+
   const latestAdaptation = snapshot.weeklyAdaptations[0] ?? null;
   const discMap = useMemo(
     () => new Map(snapshot.disciplines.map((d) => [d.id, d])),
     [snapshot.disciplines]
   );
+  const topicMap = useMemo(
+    () => new Map(snapshot.topics.map((t) => [t.id, t])),
+    [snapshot.topics]
+  );
+
+  const weeklyTotals = useMemo(() => {
+    const studyMin = weekActivities
+      .filter((a) => a.activity_type !== "break" && a.status !== "cancelled")
+      .reduce((s, a) => s + a.planned_minutes, 0);
+    const completedMin = weekActivities
+      .filter((a) => a.activity_type !== "break" && a.status === "completed")
+      .reduce((s, a) => s + a.planned_minutes, 0);
+    const breakMin = weekActivities
+      .filter((a) => a.activity_type === "break" && a.status !== "cancelled")
+      .reduce((s, a) => s + a.planned_minutes, 0);
+    return { studyMin, completedMin, breakMin, totalBlocks: weekActivities.length };
+  }, [weekActivities]);
 
   async function handleGenerate(daysCount: number) {
     setBusy(true);
     setFeedback(null);
-    const res = await generateScheduleAction({ startDateKey: todayKey, daysCount });
+    const startKey = weekOffset === 0 ? todayKey : weekStart;
+    const res = await generateScheduleAction({ startDateKey: startKey, daysCount });
     setBusy(false);
     if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro" });
     else
@@ -104,19 +173,80 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     else setFeedback({ kind: "success", message: "Análise de adaptação semanal gerada e salva." });
   }
 
+  async function handleSwap(firstId: string, secondId: string) {
+    setBusy(true);
+    setFeedback(null);
+    const res = await swapScheduleActivitySlotsAction({
+      firstActivityId: firstId,
+      secondActivityId: secondId,
+    });
+    setBusy(false);
+    if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro ao reordenar." });
+  }
+
+  async function handleQuickComplete(act: ScheduleActivity) {
+    setBusy(true);
+    setFeedback(null);
+    const nextStatus = act.status === "completed" ? "pending" : "completed";
+    const res = await updateActivityStatusAction({
+      activityId: act.id,
+      status: nextStatus,
+      changeNotes: nextStatus === "completed" ? "Concluída pelo cronograma" : "Reaberta pelo estudante",
+    });
+    setBusy(false);
+    if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro ao atualizar status." });
+  }
+
+  async function handleStartTimer(act: ScheduleActivity) {
+    setBusy(true);
+    setFeedback(null);
+    const res = await startSessionAction({
+      activityId: act.id,
+      disciplineId: act.discipline_id,
+      topicId: act.topic_id,
+      sessionType: act.activity_type,
+      plannedMinutes: act.planned_minutes,
+    });
+    setBusy(false);
+    if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro ao iniciar sessão." });
+  }
+
+  const pendingGlobalCount = snapshot.activities.filter(
+    (a) => a.status === "pending" || a.status === "rescheduled" || a.status === "in_progress"
+  ).length;
+  const fromTodayCount = snapshot.activities.filter(
+    (a) => a.activity_date >= todayKey && a.status !== "completed"
+  ).length;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white">
-            Motor Inteligente de Cronograma
+            Cronograma Editável & Motor Adaptativo
           </h1>
           <p className="text-xs sm:text-sm text-slate-400">
-            Semana de {formatDateBR(weekStart, tz)} a {formatDateBR(weekEnd, tz)} • Pesos configuráveis e auditáveis
+            Semana de {formatDateBR(weekStart, tz)} a {formatDateBR(weekEnd, tz)} • Edite horários, tipos, assuntos, reordene ou gere automaticamente
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              setEditorState({
+                open: true,
+                mode: "create",
+                activity: null,
+                initialDateKey: weekOffset === 0 ? todayKey : weekStart,
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Nova atividade
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -133,7 +263,7 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Gerar próximos 7 dias
+            Gerar 7 dias
           </button>
           <button
             type="button"
@@ -142,8 +272,19 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
             className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Gerar análise semanal
+            Análise semanal
           </button>
+          {(snapshot.activities.length > 0 || snapshot.plans.length > 0) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setClearModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Limpar cronograma
+            </button>
+          )}
         </div>
       </div>
 
@@ -155,6 +296,58 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         />
       )}
 
+      {/* Barra de navegação semanal e resumo rápido */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0c1322] px-4 py-3 text-xs">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWeekOffset((w) => w - 1)}
+            className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+            aria-label="Semana anterior"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setWeekOffset(0)}
+            className="rounded-lg border border-slate-700 px-3 py-1.5 font-medium text-slate-200 hover:bg-slate-800"
+          >
+            Semana atual
+          </button>
+          <button
+            type="button"
+            onClick={() => setWeekOffset((w) => w + 1)}
+            className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+            aria-label="Próxima semana"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 text-slate-300">
+          <span>
+            Blocos: <strong className="font-mono text-white">{weeklyTotals.totalBlocks}</strong>
+          </span>
+          <span>
+            Estudo planejado:{" "}
+            <strong className="font-mono text-cyan-300">
+              {formatDurationMinutes(weeklyTotals.studyMin)}
+            </strong>
+          </span>
+          <span>
+            Concluído:{" "}
+            <strong className="font-mono text-emerald-300">
+              {formatDurationMinutes(weeklyTotals.completedMin)}
+            </strong>
+          </span>
+          <span>
+            Pausas:{" "}
+            <strong className="font-mono text-slate-200">
+              {formatDurationMinutes(weeklyTotals.breakMin)}
+            </strong>
+          </span>
+        </div>
+      </div>
+
       {overduePending.length > 0 && (
         <Card className="border-amber-500/40 bg-amber-950/20">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -163,7 +356,7 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                 {overduePending.length} atividade(s) pendente(s) de dias anteriores
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
-                Para evitar carga diária impossível, atividades atrasadas não são empilhadas automaticamente no dia seguinte. Você pode descartá-las ou regenerar o plano.
+                Para evitar carga diária impossível, atividades atrasadas não são empilhadas automaticamente. Você pode editar/reagendar ou arquivar como ignoradas.
               </p>
             </div>
             <button
@@ -192,6 +385,229 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           </div>
         </Card>
       )}
+
+      {/* Grade semanal totalmente editável */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {groupedByDate.map(([dateKey, items]) => {
+          const weekdayIdx = getWeekdayFromDateKey(dateKey, tz);
+          const studyMin = items
+            .filter((i) => i.activity_type !== "break" && i.status !== "cancelled")
+            .reduce((s, i) => s + i.planned_minutes, 0);
+          const breakMin = items
+            .filter((i) => i.activity_type === "break" && i.status !== "cancelled")
+            .reduce((s, i) => s + i.planned_minutes, 0);
+
+          return (
+            <Card key={dateKey} className={dateKey === todayKey ? "border-cyan-500/45" : ""}>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-800">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-white">
+                      {WEEKDAY_NAMES_PT[weekdayIdx]} • {formatDateBR(dateKey, tz)}
+                    </span>
+                    {dateKey === todayKey && <Badge tone="cyan">Hoje</Badge>}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Estudo: {formatDurationMinutes(studyMin)} • Pausas:{" "}
+                    {formatDurationMinutes(breakMin)}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      setEditorState({
+                        open: true,
+                        mode: "create",
+                        activity: null,
+                        initialDateKey: dateKey,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:bg-blue-500/20"
+                    title={`Adicionar tarefa em ${formatDateBR(dateKey, tz)}`}
+                  >
+                    <Plus className="h-3 w-3" /> Add
+                  </button>
+                  {items.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setClearingDayKey(dateKey)}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/15"
+                      title="Limpar tarefas deste dia"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {items.length === 0 ? (
+                <div className="py-4 text-center space-y-2">
+                  <p className="text-xs text-slate-500">Sem blocos planejados para este dia.</p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      setEditorState({
+                        open: true,
+                        mode: "create",
+                        activity: null,
+                        initialDateKey: dateKey,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline"
+                  >
+                    <Plus className="h-3 w-3" /> Adicionar tarefa manual
+                  </button>
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {items.map((act, idx) => {
+                    const disc = act.discipline_id ? discMap.get(act.discipline_id) : null;
+                    const topic = act.topic_id ? topicMap.get(act.topic_id) : null;
+                    const isBreak = act.activity_type === "break";
+                    return (
+                      <li
+                        key={act.id}
+                        className={`rounded-lg border p-2.5 text-xs space-y-1.5 ${
+                          isBreak
+                            ? "border-cyan-500/20 bg-cyan-950/10 text-cyan-200"
+                            : act.status === "completed"
+                            ? "border-emerald-500/30 bg-emerald-950/10"
+                            : "border-slate-800 bg-[#080e1b]"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] text-cyan-300">
+                              {formatTime24h(act.start_time, tz)}–{formatTime24h(act.end_time, tz)}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              ({act.planned_minutes}m)
+                            </span>
+                            {disc && <Badge tone="blue">{disc.code}</Badge>}
+                          </div>
+                          <Badge
+                            tone={
+                              act.status === "completed"
+                                ? "green"
+                                : act.status === "cancelled"
+                                ? "red"
+                                : act.status === "skipped" || act.status === "rescheduled"
+                                ? "amber"
+                                : act.status === "in_progress"
+                                ? "blue"
+                                : "neutral"
+                            }
+                          >
+                            {ACTIVITY_STATUS_LABELS[act.status] ?? act.status}
+                          </Badge>
+                        </div>
+
+                        <div className="font-medium text-slate-100">{act.title}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {ACTIVITY_TYPE_LABELS[act.activity_type] ?? act.activity_type}
+                          {topic ? ` • ${topic.title}` : ""}
+                        </div>
+                        {act.objective_instruction && (
+                          <p className="text-[11px] text-slate-400/90 line-clamp-2">
+                            {act.objective_instruction}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-slate-800/70">
+                          <div className="flex items-center gap-1">
+                            {!hasOpenSession && act.status !== "completed" && act.status !== "cancelled" && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleStartTimer(act)}
+                                className="inline-flex items-center gap-1 rounded bg-blue-600/20 border border-blue-500/40 px-2 py-1 text-[11px] text-cyan-200 hover:bg-blue-600/35"
+                                title="Iniciar no temporizador"
+                              >
+                                <Play className="h-3 w-3" /> Iniciar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleQuickComplete(act)}
+                              className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] ${
+                                act.status === "completed"
+                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                                  : "border-slate-700 text-slate-300 hover:bg-slate-800"
+                              }`}
+                              title={act.status === "completed" ? "Reabrir como pendente" : "Marcar como concluída"}
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              {act.status === "completed" ? "Concluída" : "Concluir"}
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleSwap(items[idx - 1].id, act.id)}
+                                className="rounded border border-slate-700 p-1 text-slate-300 hover:bg-slate-800"
+                                title="Subir na ordem do dia"
+                                aria-label="Mover atividade para cima"
+                              >
+                                <ArrowUp className="h-3 w-3" />
+                              </button>
+                            )}
+                            {idx < items.length - 1 && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleSwap(act.id, items[idx + 1].id)}
+                                className="rounded border border-slate-700 p-1 text-slate-300 hover:bg-slate-800"
+                                title="Descer na ordem do dia"
+                                aria-label="Mover atividade para baixo"
+                              >
+                                <ArrowDown className="h-3 w-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setEditorState({
+                                  open: true,
+                                  mode: "edit",
+                                  activity: act,
+                                  initialDateKey: act.activity_date,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                              title="Editar tarefa, horários, status ou duplicar"
+                            >
+                              <Pencil className="h-3 w-3" /> Editar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setDeletingActivity(act)}
+                              className="rounded border border-rose-500/30 p-1 text-rose-300 hover:bg-rose-500/15"
+                              title="Excluir tarefa"
+                              aria-label={`Excluir ${act.title}`}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Card>
+          );
+        })}
+      </div>
 
       {/* Tabela transparente do algoritmo de prioridade */}
       <Card>
@@ -235,70 +651,6 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         </div>
       </Card>
 
-      {/* Grade semanal */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {groupedByDate.map(([dateKey, items]) => {
-          const studyMin = items
-            .filter((i) => i.activity_type !== "break")
-            .reduce((s, i) => s + i.planned_minutes, 0);
-          const breakMin = items
-            .filter((i) => i.activity_type === "break")
-            .reduce((s, i) => s + i.planned_minutes, 0);
-
-          return (
-            <Card key={dateKey}>
-              <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-800">
-                <div>
-                  <div className="text-sm font-semibold text-white">
-                    {formatDateBR(dateKey, tz)}
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Estudo: {formatDurationMinutes(studyMin)} • Pausas:{" "}
-                    {formatDurationMinutes(breakMin)}
-                  </div>
-                </div>
-                {dateKey === todayKey && <Badge tone="cyan">Hoje</Badge>}
-              </div>
-
-              {items.length === 0 ? (
-                <p className="text-xs text-slate-500">Sem blocos planejados para este dia.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {items.map((act) => (
-                    <li
-                      key={act.id}
-                      className={`rounded-lg border p-2 text-xs ${
-                        act.activity_type === "break"
-                          ? "border-cyan-500/20 bg-cyan-950/10 text-cyan-200"
-                          : "border-slate-800 bg-[#080e1b]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] text-cyan-300">
-                          {formatTime24h(act.start_time, tz)}–{formatTime24h(act.end_time, tz)}
-                        </span>
-                        <Badge
-                          tone={
-                            act.status === "completed"
-                              ? "green"
-                              : act.status === "skipped" || act.status === "rescheduled"
-                              ? "amber"
-                              : "neutral"
-                          }
-                        >
-                          {ACTIVITY_STATUS_LABELS[act.status] ?? act.status}
-                        </Badge>
-                      </div>
-                      <div className="mt-1 font-medium text-slate-100">{act.title}</div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          );
-        })}
-      </div>
-
       {/* Análise semanal */}
       <Card>
         <h2 className="text-sm font-semibold text-white mb-2">
@@ -307,7 +659,7 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         {!latestAdaptation ? (
           <EmptyState
             title="Nenhuma análise semanal gerada ainda"
-            description="Clique em 'Gerar análise semanal' para calcular cumprimento, evolução por disciplina, assuntos com mais erros e ajustes sugeridos."
+            description="Clique em 'Análise semanal' para calcular cumprimento, evolução por disciplina, assuntos com mais erros e ajustes sugeridos."
           />
         ) : (
           <div className="space-y-3 text-xs text-slate-300">
@@ -350,6 +702,181 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           </div>
         )}
       </Card>
+
+      {/* Modal compartilhado de Criação / Edição Completa */}
+      <ActivityEditorModal
+        open={editorState.open}
+        mode={editorState.mode}
+        activity={editorState.activity}
+        initialDateKey={editorState.initialDateKey}
+        snapshot={snapshot}
+        onClose={() => setEditorState((prev) => ({ ...prev, open: false }))}
+        onSaved={(message) => setFeedback({ kind: "success", message })}
+      />
+
+      {/* Confirmação de exclusão unitária */}
+      <ConfirmModal
+        open={Boolean(deletingActivity)}
+        title="Excluir atividade do cronograma?"
+        description={
+          deletingActivity
+            ? `A atividade "${deletingActivity.title}" (${formatTime24h(deletingActivity.start_time, tz)}) será removida permanentemente.`
+            : ""
+        }
+        confirmLabel="Excluir tarefa"
+        danger
+        busy={busy}
+        onCancel={() => setDeletingActivity(null)}
+        onConfirm={async () => {
+          if (!deletingActivity) return;
+          setBusy(true);
+          const res = await deleteActivityAction(deletingActivity.id);
+          setBusy(false);
+          setDeletingActivity(null);
+          if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro ao excluir." });
+          else setFeedback({ kind: "success", message: "Atividade excluída do cronograma." });
+        }}
+      />
+
+      {/* Confirmação de limpeza de um dia */}
+      <ConfirmModal
+        open={Boolean(clearingDayKey)}
+        title={
+          clearingDayKey
+            ? `Limpar atividades de ${formatDateBR(clearingDayKey, tz)}?`
+            : "Limpar dia?"
+        }
+        description="Remove todos os blocos deste dia (exceto se houver temporizador aberto no momento). Sessões já registradas no histórico continuam salvas."
+        confirmLabel="Limpar este dia"
+        danger
+        busy={busy}
+        onCancel={() => setClearingDayKey(null)}
+        onConfirm={async () => {
+          if (!clearingDayKey) return;
+          setBusy(true);
+          const res = await deleteDayActivitiesAction({
+            dateKey: clearingDayKey,
+            includeCompleted: true,
+          });
+          setBusy(false);
+          setClearingDayKey(null);
+          if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro ao limpar dia." });
+          else
+            setFeedback({
+              kind: "success",
+              message: `${res.data?.deleted ?? 0} atividade(s) removida(s) do dia.`,
+            });
+        }}
+      />
+
+      {/* Modal de opções para Limpar Cronograma Global */}
+      {clearModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Opções de limpeza do cronograma"
+          onClick={() => {
+            if (!busy) setClearModalOpen(false);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-slate-700 bg-[#0c1322] p-5 space-y-4 text-xs shadow-2xl"
+          >
+            <h3 className="text-base font-semibold text-white">Limpar Cronograma</h3>
+            <p className="text-slate-300">
+              Escolha o escopo da exclusão. Sessões já cronometradas, avaliações e revisões são mantidas no seu histórico.
+            </p>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={busy || pendingGlobalCount === 0}
+                onClick={async () => {
+                  setBusy(true);
+                  const res = await clearScheduleAction({ scope: "pending_only" });
+                  setBusy(false);
+                  setClearModalOpen(false);
+                  if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro" });
+                  else
+                    setFeedback({
+                      kind: "success",
+                      message: `${res.data?.deletedActivities ?? 0} atividade(s) pendente(s) removida(s). Concluídas preservadas.`,
+                    });
+                }}
+                className="w-full text-left rounded-lg border border-slate-700 bg-[#080e1b] p-3 hover:border-amber-500/50 disabled:opacity-40"
+              >
+                <div className="font-semibold text-amber-200">
+                  Somente pendentes / reagendadas ({pendingGlobalCount})
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Mantém atividades já marcadas como concluídas ou ignoradas.
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy || fromTodayCount === 0}
+                onClick={async () => {
+                  setBusy(true);
+                  const res = await clearScheduleAction({ scope: "from_date", fromDateKey: todayKey });
+                  setBusy(false);
+                  setClearModalOpen(false);
+                  if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro" });
+                  else
+                    setFeedback({
+                      kind: "success",
+                      message: `${res.data?.deletedActivities ?? 0} atividade(s) não concluída(s) de hoje em diante removida(s).`,
+                    });
+                }}
+                className="w-full text-left rounded-lg border border-slate-700 bg-[#080e1b] p-3 hover:border-cyan-500/50 disabled:opacity-40"
+              >
+                <div className="font-semibold text-cyan-200">
+                  De hoje em diante ({fromTodayCount})
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Remove blocos futuros não concluídos a partir de {formatDateBR(todayKey, tz)}.
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  const res = await clearScheduleAction({ scope: "all" });
+                  setBusy(false);
+                  setClearModalOpen(false);
+                  if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Erro" });
+                  else
+                    setFeedback({
+                      kind: "success",
+                      message: `Cronograma limpo por completo (${res.data?.deletedActivities ?? 0} blocos removidos).`,
+                    });
+                }}
+                className="w-full text-left rounded-lg border border-rose-500/40 bg-rose-950/20 p-3 hover:bg-rose-950/35 disabled:opacity-40"
+              >
+                <div className="font-semibold text-rose-200">
+                  Excluir TODO o cronograma ({snapshot.activities.length} blocos)
+                </div>
+                <div className="text-[11px] text-rose-300/80">
+                  Apaga todos os planos e todas as tarefas planejadas para começar do zero.
+                </div>
+              </button>
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setClearModalOpen(false)}
+                className="rounded-lg border border-slate-700 px-3.5 py-2 text-slate-300 hover:bg-slate-800"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

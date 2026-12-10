@@ -370,6 +370,7 @@ export async function updateAndRescheduleActivityAction(params: {
   material_id: string | null;
   activity_type: ActivityType;
   objective_instruction?: string | null;
+  status?: ActivityStatus;
   newDateKey: string;
   newStartTimeIso: string;
   newEndTimeIso: string;
@@ -380,27 +381,14 @@ export async function updateAndRescheduleActivityAction(params: {
   try {
     const { supabase, user } = await getAuthedClient();
     if (!params.title.trim()) throw new Error("Título obrigatório.");
+    if (!Number.isFinite(params.plannedMinutes) || params.plannedMinutes < 5 || params.plannedMinutes > 720) {
+      throw new Error("Duração deve estar entre 5 e 720 minutos.");
+    }
 
     const startMs = new Date(params.newStartTimeIso).getTime();
     const endMs = new Date(params.newEndTimeIso).getTime();
     if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
       throw new Error("Horário final deve ser posterior ao horário inicial.");
-    }
-
-    const { data: sameDayActs, error: dayErr } = await supabase
-      .from("schedule_activities")
-      .select("*")
-      .eq("user_id", user.id)
-      .eq("activity_date", params.newDateKey)
-      .neq("id", params.activityId);
-
-    if (dayErr) throw new Error(dayErr.message);
-
-    const overlaps = hasTimeOverlap(startMs, endMs, sameDayActs ?? []);
-    if (overlaps && !params.allowIntentionalOverlap) {
-      throw new Error(
-        "Conflito de horário detectado com outra atividade nesse dia. Escolha outro horário ou marque sobreposição intencional."
-      );
     }
 
     const { data: current, error: curErr } = await supabase
@@ -412,6 +400,32 @@ export async function updateAndRescheduleActivityAction(params: {
 
     if (curErr || !current) throw new Error("Atividade não encontrada.");
 
+    const nextStatus: ActivityStatus =
+      params.status ??
+      (current.activity_date !== params.newDateKey ||
+      new Date(current.start_time).getTime() !== startMs ||
+      new Date(current.end_time).getTime() !== endMs ||
+      current.planned_minutes !== params.plannedMinutes
+        ? "rescheduled"
+        : current.status);
+
+    if (nextStatus !== "cancelled" && nextStatus !== "skipped" && !params.allowIntentionalOverlap) {
+      const { data: sameDayActs, error: dayErr } = await supabase
+        .from("schedule_activities")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("activity_date", params.newDateKey)
+        .neq("id", params.activityId);
+
+      if (dayErr) throw new Error(dayErr.message);
+
+      if (hasTimeOverlap(startMs, endMs, sameDayActs ?? [])) {
+        throw new Error(
+          "Conflito de horário detectado com outra atividade nesse dia. Escolha outro horário ou marque sobreposição intencional."
+        );
+      }
+    }
+
     const scheduleChanged =
       current.activity_date !== params.newDateKey ||
       new Date(current.start_time).getTime() !== startMs ||
@@ -422,18 +436,18 @@ export async function updateAndRescheduleActivityAction(params: {
       .from("schedule_activities")
       .update({
         title: params.title.trim(),
-        discipline_id: params.discipline_id,
-        topic_id: params.topic_id,
-        material_id: params.material_id,
+        discipline_id: params.activity_type === "break" ? null : params.discipline_id,
+        topic_id: params.activity_type === "break" ? null : params.topic_id,
+        material_id: params.activity_type === "break" ? null : params.material_id,
         activity_type: params.activity_type,
         objective_instruction: params.objective_instruction?.trim() || null,
         activity_date: params.newDateKey,
         start_time: params.newStartTimeIso,
         end_time: params.newEndTimeIso,
-        planned_minutes: params.plannedMinutes,
-        status: scheduleChanged ? "rescheduled" : current.status,
+        planned_minutes: Math.round(params.plannedMinutes),
+        status: nextStatus,
         is_intentional_overlap: Boolean(params.allowIntentionalOverlap),
-        change_notes: scheduleChanged ? (params.reason ?? "Alterada pelo calendário") : current.change_notes,
+        change_notes: scheduleChanged ? (params.reason ?? "Editada pelo estudante") : current.change_notes,
       })
       .eq("id", params.activityId)
       .eq("user_id", user.id);
@@ -447,6 +461,7 @@ export async function updateAndRescheduleActivityAction(params: {
       action: scheduleChanged ? "reschedule" : "update_details",
       old_data: {
         title: current.title,
+        status: current.status,
         activity_date: current.activity_date,
         start_time: current.start_time,
         end_time: current.end_time,
@@ -454,12 +469,13 @@ export async function updateAndRescheduleActivityAction(params: {
       },
       new_data: {
         title: params.title.trim(),
+        status: nextStatus,
         activity_date: params.newDateKey,
         start_time: params.newStartTimeIso,
         end_time: params.newEndTimeIso,
-        planned_minutes: params.plannedMinutes,
+        planned_minutes: Math.round(params.plannedMinutes),
       },
-      reason: params.reason ?? "Alterada pelo calendário",
+      reason: params.reason ?? "Editada pelo estudante",
     });
 
     notifyWorkspaceRefresh();
@@ -484,45 +500,394 @@ export async function createManualActivityAction(params: {
 }): Promise<ActionResult> {
   try {
     const { supabase, user } = await getAuthedClient();
+    if (!params.title.trim()) {
+      throw new Error("Título da atividade é obrigatório.");
+    }
+    if (!Number.isFinite(params.planned_minutes) || params.planned_minutes < 5 || params.planned_minutes > 720) {
+      throw new Error("Duração deve estar entre 5 e 720 minutos.");
+    }
+
     const startMs = new Date(params.start_time).getTime();
     const endMs = new Date(params.end_time).getTime();
-    if (endMs <= startMs) {
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
       throw new Error("Horário final deve ser maior que o inicial.");
     }
 
-    const { data: sameDayActs } = await supabase
+    const { data: sameDayActs, error: dayErr } = await supabase
       .from("schedule_activities")
       .select("*")
       .eq("user_id", user.id)
       .eq("activity_date", params.activity_date);
 
+    if (dayErr) throw new Error(dayErr.message);
+
     if (hasTimeOverlap(startMs, endMs, sameDayActs ?? []) && !params.allowIntentionalOverlap) {
       throw new Error("Existe outra atividade ocupando este horário.");
     }
 
-    const { error } = await supabase.from("schedule_activities").insert({
-      user_id: user.id,
-      discipline_id: params.discipline_id,
-      topic_id: params.topic_id,
-      material_id: params.material_id,
-      activity_date: params.activity_date,
-      start_time: params.start_time,
-      end_time: params.end_time,
-      planned_minutes: params.planned_minutes,
-      activity_type: params.activity_type,
-      status: "pending",
-      title: params.title,
-      objective_instruction: params.objective_instruction ?? null,
-      priority_reason: "Agendada manualmente pelo estudante",
-      is_intentional_overlap: Boolean(params.allowIntentionalOverlap),
-    });
+    const { data: inserted, error } = await supabase
+      .from("schedule_activities")
+      .insert({
+        user_id: user.id,
+        discipline_id: params.activity_type === "break" ? null : params.discipline_id,
+        topic_id: params.activity_type === "break" ? null : params.topic_id,
+        material_id: params.activity_type === "break" ? null : params.material_id,
+        activity_date: params.activity_date,
+        start_time: params.start_time,
+        end_time: params.end_time,
+        planned_minutes: Math.round(params.planned_minutes),
+        activity_type: params.activity_type,
+        status: "pending",
+        title: params.title.trim(),
+        objective_instruction: params.objective_instruction?.trim() || null,
+        priority_reason: "Criada manualmente pelo estudante",
+        is_intentional_overlap: Boolean(params.allowIntentionalOverlap),
+      })
+      .select("id")
+      .single();
 
     if (error) throw new Error(error.message);
+
+    await supabase.from("audit_logs").insert({
+      user_id: user.id,
+      entity_type: "schedule_activity",
+      entity_id: inserted?.id ?? null,
+      action: "create_manual",
+      new_data: {
+        title: params.title.trim(),
+        activity_date: params.activity_date,
+        start_time: params.start_time,
+        end_time: params.end_time,
+        planned_minutes: Math.round(params.planned_minutes),
+      },
+      reason: "Atividade adicionada manualmente",
+    });
 
     notifyWorkspaceRefresh();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao criar atividade." };
+  }
+}
+
+export async function duplicateActivityAction(params: {
+  activityId: string;
+  targetDateKey: string;
+  newStartTimeIso: string;
+  newEndTimeIso: string;
+  allowIntentionalOverlap?: boolean;
+}): Promise<ActionResult> {
+  try {
+    const { supabase, user } = await getAuthedClient();
+    const startMs = new Date(params.newStartTimeIso).getTime();
+    const endMs = new Date(params.newEndTimeIso).getTime();
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+      throw new Error("Horário final deve ser maior que o inicial.");
+    }
+
+    const { data: source, error: srcErr } = await supabase
+      .from("schedule_activities")
+      .select("*")
+      .eq("id", params.activityId)
+      .eq("user_id", user.id)
+      .single();
+
+    if (srcErr || !source) throw new Error("Atividade original não encontrada.");
+
+    const { data: sameDayActs, error: dayErr } = await supabase
+      .from("schedule_activities")
+      .select("*")
+      .eq("user_id", user.id)
+      .eq("activity_date", params.targetDateKey);
+
+    if (dayErr) throw new Error(dayErr.message);
+
+    if (hasTimeOverlap(startMs, endMs, sameDayActs ?? []) && !params.allowIntentionalOverlap) {
+      throw new Error("Já existe outra atividade ocupando este horário na data de destino.");
+    }
+
+    const plannedMinutes = Math.max(5, Math.round((endMs - startMs) / 60_000));
+    const { error: insErr } = await supabase.from("schedule_activities").insert({
+      user_id: user.id,
+      discipline_id: source.discipline_id,
+      module_id: source.module_id,
+      topic_id: source.topic_id,
+      material_id: source.material_id,
+      activity_date: params.targetDateKey,
+      start_time: params.newStartTimeIso,
+      end_time: params.newEndTimeIso,
+      planned_minutes: plannedMinutes,
+      activity_type: source.activity_type,
+      status: "pending",
+      title: source.title,
+      objective_instruction: source.objective_instruction,
+      priority_reason: "Duplicada pelo estudante",
+      is_intentional_overlap: Boolean(params.allowIntentionalOverlap),
+      original_activity_id: source.id,
+    });
+
+    if (insErr) throw new Error(insErr.message);
+    notifyWorkspaceRefresh();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Erro ao duplicar atividade." };
+  }
+}
+
+export async function swapScheduleActivitySlotsAction(params: {
+  firstActivityId: string;
+  secondActivityId: string;
+}): Promise<ActionResult> {
+  try {
+    const { supabase, user } = await getAuthedClient();
+    const { data: pair, error } = await supabase
+      .from("schedule_activities")
+      .select("*")
+      .eq("user_id", user.id)
+      .in("id", [params.firstActivityId, params.secondActivityId]);
+
+    if (error || !pair || pair.length !== 2) {
+      throw new Error("Não foi possível localizar as duas atividades para reordenar.");
+    }
+
+    const [a, b] = pair as ScheduleActivity[];
+    if (a.activity_date !== b.activity_date) {
+      throw new Error("A reordenação rápida só pode ser feita entre blocos do mesmo dia.");
+    }
+
+    const sorted = [a, b].sort(
+      (x, y) => new Date(x.start_time).getTime() - new Date(y.start_time).getTime()
+    );
+    const earlier = sorted[0];
+    const later = sorted[1];
+
+    const earlierStartMs = new Date(earlier.start_time).getTime();
+    const laterEndMs = new Date(later.end_time).getTime();
+    const laterDurMs = later.planned_minutes * 60_000;
+    const earlierDurMs = earlier.planned_minutes * 60_000;
+
+    if (laterEndMs - earlierStartMs < earlierDurMs + laterDurMs) {
+      throw new Error("Os blocos possuem sobreposição atual; ajuste os horários no editor.");
+    }
+
+    // later passa a ocupar o início da janela; earlier vai para o final da janela
+    const newLaterStart = new Date(earlierStartMs).toISOString();
+    const newLaterEnd = new Date(earlierStartMs + laterDurMs).toISOString();
+    const newEarlierStart = new Date(laterEndMs - earlierDurMs).toISOString();
+    const newEarlierEnd = new Date(laterEndMs).toISOString();
+
+    const [u1, u2] = await Promise.all([
+      supabase
+        .from("schedule_activities")
+        .update({
+          start_time: newLaterStart,
+          end_time: newLaterEnd,
+          change_notes: "Ordem ajustada no cronograma",
+        })
+        .eq("id", later.id)
+        .eq("user_id", user.id),
+      supabase
+        .from("schedule_activities")
+        .update({
+          start_time: newEarlierStart,
+          end_time: newEarlierEnd,
+          change_notes: "Ordem ajustada no cronograma",
+        })
+        .eq("id", earlier.id)
+        .eq("user_id", user.id),
+    ]);
+
+    if (u1.error) throw new Error(u1.error.message);
+    if (u2.error) throw new Error(u2.error.message);
+
+    notifyWorkspaceRefresh();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Erro ao reordenar atividades." };
+  }
+}
+
+export async function deleteActivityAction(activityId: string): Promise<ActionResult> {
+  try {
+    const { supabase, user } = await getAuthedClient();
+
+    const { data: openSess, error: sessErr } = await supabase
+      .from("study_sessions")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("activity_id", activityId)
+      .in("status", ["running", "paused"]);
+
+    if (sessErr) throw new Error(sessErr.message);
+    if (openSess && openSess.length > 0) {
+      throw new Error(
+        "Esta atividade está com um temporizador aberto. Finalize ou cancele a sessão antes de excluir."
+      );
+    }
+
+    const { data: existing, error: fetchErr } = await supabase
+      .from("schedule_activities")
+      .select("id, title, activity_date, start_time, end_time")
+      .eq("id", activityId)
+      .eq("user_id", user.id)
+      .single();
+
+    if (fetchErr || !existing) throw new Error("Atividade não encontrada.");
+
+    const { error: delErr } = await supabase
+      .from("schedule_activities")
+      .delete()
+      .eq("id", activityId)
+      .eq("user_id", user.id);
+
+    if (delErr) throw new Error(delErr.message);
+
+    await supabase.from("audit_logs").insert({
+      user_id: user.id,
+      entity_type: "schedule_activity",
+      entity_id: activityId,
+      action: "delete",
+      old_data: existing,
+      reason: "Excluída pelo estudante",
+    });
+
+    notifyWorkspaceRefresh();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Erro ao excluir atividade." };
+  }
+}
+
+export async function deleteDayActivitiesAction(params: {
+  dateKey: string;
+  includeCompleted?: boolean;
+}): Promise<ActionResult<{ deleted: number }>> {
+  try {
+    const { supabase, user } = await getAuthedClient();
+
+    let query = supabase
+      .from("schedule_activities")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("activity_date", params.dateKey);
+
+    if (!params.includeCompleted) {
+      query = query.neq("status", "completed");
+    }
+
+    const { data: targets, error: fetchErr } = await query;
+    if (fetchErr) throw new Error(fetchErr.message);
+
+    const targetIds = (targets ?? []).map((t) => t.id as string);
+    if (targetIds.length === 0) return { ok: true, data: { deleted: 0 } };
+
+    const { data: openSess, error: sessErr } = await supabase
+      .from("study_sessions")
+      .select("id")
+      .eq("user_id", user.id)
+      .in("activity_id", targetIds)
+      .in("status", ["running", "paused"]);
+
+    if (sessErr) throw new Error(sessErr.message);
+    if (openSess && openSess.length > 0) {
+      throw new Error(
+        "Há um temporizador ativo vinculado a uma tarefa deste dia. Finalize ou cancele a sessão antes de limpar o dia."
+      );
+    }
+
+    const { error: delErr } = await supabase
+      .from("schedule_activities")
+      .delete()
+      .in("id", targetIds)
+      .eq("user_id", user.id);
+
+    if (delErr) throw new Error(delErr.message);
+
+    await supabase.from("audit_logs").insert({
+      user_id: user.id,
+      entity_type: "schedule_activity",
+      entity_id: null,
+      action: "delete_day",
+      old_data: { dateKey: params.dateKey, count: targetIds.length, includeCompleted: Boolean(params.includeCompleted) },
+      reason: "Limpeza diária de cronograma",
+    });
+
+    notifyWorkspaceRefresh();
+    return { ok: true, data: { deleted: targetIds.length } };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Erro ao limpar atividades do dia." };
+  }
+}
+
+export async function clearScheduleAction(params: {
+  scope: "all" | "pending_only" | "from_date";
+  fromDateKey?: string;
+}): Promise<ActionResult<{ deletedActivities: number }>> {
+  try {
+    const { supabase, user } = await getAuthedClient();
+
+    let query = supabase
+      .from("schedule_activities")
+      .select("id")
+      .eq("user_id", user.id);
+
+    if (params.scope === "pending_only") {
+      query = query.in("status", ["pending", "rescheduled", "in_progress"]);
+    } else if (params.scope === "from_date") {
+      if (!params.fromDateKey) throw new Error("Data inicial obrigatória.");
+      query = query.gte("activity_date", params.fromDateKey).neq("status", "completed");
+    }
+
+    const { data: targets, error: fetchErr } = await query;
+    if (fetchErr) throw new Error(fetchErr.message);
+
+    const targetIds = (targets ?? []).map((t) => t.id as string);
+
+    if (targetIds.length > 0) {
+      const { data: openSess, error: sessErr } = await supabase
+        .from("study_sessions")
+        .select("id")
+        .eq("user_id", user.id)
+        .in("activity_id", targetIds)
+        .in("status", ["running", "paused"]);
+
+      if (sessErr) throw new Error(sessErr.message);
+      if (openSess && openSess.length > 0) {
+        throw new Error(
+          "Há um temporizador aberto vinculado ao cronograma. Finalize ou cancele o temporizador antes de limpar."
+        );
+      }
+
+      const { error: delActErr } = await supabase
+        .from("schedule_activities")
+        .delete()
+        .in("id", targetIds)
+        .eq("user_id", user.id);
+
+      if (delActErr) throw new Error(delActErr.message);
+    }
+
+    if (params.scope === "all") {
+      const { error: delPlanErr } = await supabase
+        .from("schedule_plans")
+        .delete()
+        .eq("user_id", user.id);
+      if (delPlanErr) throw new Error(delPlanErr.message);
+    }
+
+    await supabase.from("audit_logs").insert({
+      user_id: user.id,
+      entity_type: "schedule_plan",
+      entity_id: null,
+      action: `clear_${params.scope}`,
+      old_data: { deletedActivities: targetIds.length, fromDateKey: params.fromDateKey ?? null },
+      reason: "Limpeza solicitada pelo estudante",
+    });
+
+    notifyWorkspaceRefresh();
+    return { ok: true, data: { deletedActivities: targetIds.length } };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Erro ao limpar cronograma." };
   }
 }
 

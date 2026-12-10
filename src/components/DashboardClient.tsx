@@ -4,38 +4,39 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
-  CalendarClock,
   CheckCircle2,
   Coffee,
+  Pencil,
   Play,
+  Plus,
   RefreshCw,
   SkipForward,
   Sparkles,
   Target,
+  Trash2,
 } from "lucide-react";
 import {
   adjustSessionDurationAction,
+  deleteActivityAction,
   generateScheduleAction,
-  rescheduleActivityAction,
   startSessionAction,
   updateActivityStatusAction,
 } from "@/app/actions/schedule-timer-actions";
+import { ActivityEditorModal } from "@/components/ActivityEditorModal";
 import { computeDisciplinePriorities } from "@/domain/schedule-engine";
 import { computeCreditBalance } from "@/domain/evaluations-engine";
 import { prioritizeReviews } from "@/domain/review-engine";
 import { computeReadinessIndex } from "@/domain/readiness-engine";
 import { ACTIVITY_STATUS_LABELS, ACTIVITY_TYPE_LABELS } from "@/lib/labels";
 import {
-  addDaysToDateKey,
   diffDaysDateKeys,
   formatDateBR,
   formatDurationMinutes,
   formatTime24h,
   getWeekdayFromDateKey,
   toDateKeyInTimezone,
-  zonedDateTimeToUtc,
 } from "@/lib/timezone";
-import { Badge, Card, EmptyState, StatusBanner } from "@/components/ui/primitives";
+import { Badge, Card, ConfirmModal, EmptyState, StatusBanner } from "@/components/ui/primitives";
 import type { WorkspaceSnapshot } from "@/services/workspace-data";
 import type { ScheduleActivity, StudySession } from "@/types/domain";
 
@@ -59,9 +60,11 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     kind: "success" | "error" | "info";
     message: string;
   } | null>(null);
-  const [rescheduleTarget, setRescheduleTarget] = useState<ScheduleActivity | null>(null);
-  const [rescheduleDate, setRescheduleDate] = useState(todayKey);
-  const [rescheduleStart, setRescheduleStart] = useState("14:00");
+  const [editorState, setEditorState] = useState<{
+    mode: "create" | "edit";
+    activity: ScheduleActivity | null;
+  } | null>(null);
+  const [deletingActivity, setDeletingActivity] = useState<ScheduleActivity | null>(null);
   const [freeModalOpen, setFreeModalOpen] = useState(false);
   const [freeDiscId, setFreeDiscId] = useState(snapshot.disciplines[0]?.id ?? "");
   const [freeType, setFreeType] = useState<ScheduleActivity["activity_type"]>("theory_study");
@@ -234,28 +237,16 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     if (!res.ok) setFeedback({ kind: "error", message: res.error ?? "Falha ao atualizar." });
   }
 
-  async function handleConfirmReschedule(e: React.FormEvent) {
-    e.preventDefault();
-    if (!rescheduleTarget) return;
+  async function handleConfirmDeleteActivity() {
+    if (!deletingActivity) return;
     setBusy(true);
-    const startUtc = zonedDateTimeToUtc(rescheduleDate, rescheduleStart, tz);
-    const endUtc = new Date(
-      startUtc.getTime() + rescheduleTarget.planned_minutes * 60_000
-    );
-    const res = await rescheduleActivityAction({
-      activityId: rescheduleTarget.id,
-      newDateKey: rescheduleDate,
-      newStartTimeIso: startUtc.toISOString(),
-      newEndTimeIso: endUtc.toISOString(),
-      plannedMinutes: rescheduleTarget.planned_minutes,
-      reason: "Reagendada pelo dashboard",
-    });
+    const res = await deleteActivityAction(deletingActivity.id);
     setBusy(false);
+    setDeletingActivity(null);
     if (!res.ok) {
-      setFeedback({ kind: "error", message: res.error ?? "Falha ao reagendar." });
+      setFeedback({ kind: "error", message: res.error ?? "Falha ao excluir atividade." });
     } else {
-      setRescheduleTarget(null);
-      setFeedback({ kind: "success", message: "Atividade reagendada sem conflito de horário." });
+      setFeedback({ kind: "success", message: "Atividade excluída do cronograma." });
     }
   }
 
@@ -422,7 +413,7 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       {/* Próxima ação e Revisões */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Card className="lg:col-span-2">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="text-base font-semibold text-white">
                 Cronograma de Hoje ({todayActivities.length} blocos)
@@ -431,27 +422,45 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                 Ordem cronológica • Fuso {tz} • Horário 24h
               </p>
             </div>
-            <Link
-              href="/cronograma"
-              className="text-xs text-cyan-300 hover:underline inline-flex items-center gap-1"
-            >
-              Ver semana completa <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEditorState({ mode: "create", activity: null })}
+                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+              >
+                <Plus className="h-3.5 w-3.5" /> Nova tarefa
+              </button>
+              <Link
+                href="/cronograma"
+                className="text-xs text-cyan-300 hover:underline inline-flex items-center gap-1"
+              >
+                Ver semana completa <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           </div>
 
           {todayActivities.length === 0 ? (
             <EmptyState
               title="Nenhuma atividade gerada para hoje"
-              description="Clique em 'Gerar cronograma de hoje' para que o motor adaptativo distribua seu tempo disponível entre as 5 disciplinas."
+              description="Clique em 'Gerar cronograma de hoje' ou adicione tarefas manualmente no seu horário."
               action={
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleGenerateToday}
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
-                >
-                  Gerar cronograma de hoje
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleGenerateToday}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                  >
+                    Gerar cronograma de hoje
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorState({ mode: "create", activity: null })}
+                    className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                  >
+                    Adicionar tarefa manual
+                  </button>
+                </div>
               }
             />
           ) : (
@@ -510,52 +519,60 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                         )}
                       </div>
 
-                      {act.status !== "completed" && act.status !== "cancelled" && (
-                        <div className="flex flex-wrap gap-1.5 shrink-0">
-                          {!openSession && (
+                      <div className="flex flex-wrap gap-1.5 shrink-0">
+                        {act.status !== "completed" && act.status !== "cancelled" && (
+                          <>
+                            {!openSession && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleStartActivity(act)}
+                                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+                              >
+                                <Play className="h-3 w-3" />
+                                Iniciar
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => handleStartActivity(act)}
-                              className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+                              onClick={() => handleStatusChange(act.id, "completed")}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/25"
                             >
-                              <Play className="h-3 w-3" />
-                              Iniciar
+                              <CheckCircle2 className="h-3 w-3" />
+                              Concluir
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleStatusChange(act.id, "completed")}
-                            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/25"
-                          >
-                            <CheckCircle2 className="h-3 w-3" />
-                            Concluir
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              setRescheduleTarget(act);
-                              setRescheduleDate(addDaysToDateKey(todayKey, 1));
-                              setRescheduleStart(formatTime24h(act.start_time, tz));
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-                          >
-                            <CalendarClock className="h-3 w-3" />
-                            Reagendar
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleStatusChange(act.id, "skipped")}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800"
-                          >
-                            <SkipForward className="h-3 w-3" />
-                            Ignorar
-                          </button>
-                        </div>
-                      )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleStatusChange(act.id, "skipped")}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1.5 text-xs text-slate-400 hover:bg-slate-800"
+                            >
+                              <SkipForward className="h-3 w-3" />
+                              Ignorar
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setEditorState({ mode: "edit", activity: act })}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                          title="Editar ou reagendar atividade"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setDeletingActivity(act)}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 px-2 py-1.5 text-xs text-rose-300 hover:bg-rose-500/15"
+                          title="Excluir atividade"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -687,61 +704,30 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         </div>
       </div>
 
-      {/* Modal simples de Reagendamento */}
-      {rescheduleTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleConfirmReschedule}
-            className="w-full max-w-md rounded-xl border border-slate-700 bg-[#0c1322] p-5 space-y-4"
-          >
-            <h3 className="text-base font-semibold text-white">
-              Reagendar: {rescheduleTarget.title}
-            </h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">Nova data</label>
-                <input
-                  type="date"
-                  required
-                  value={rescheduleDate}
-                  onChange={(e) => setRescheduleDate(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-sm text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">Horário inicial</label>
-                <input
-                  type="time"
-                  required
-                  value={rescheduleStart}
-                  onChange={(e) => setRescheduleStart(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-sm text-white"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setRescheduleTarget(null)}
-                className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs text-slate-300"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={busy}
-                className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
-              >
-                Salvar novo horário
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <ActivityEditorModal
+        open={Boolean(editorState)}
+        mode={editorState?.mode ?? "create"}
+        activity={editorState?.activity ?? null}
+        initialDateKey={todayKey}
+        snapshot={snapshot}
+        onClose={() => setEditorState(null)}
+        onSaved={(message) => setFeedback({ kind: "success", message })}
+      />
+
+      <ConfirmModal
+        open={Boolean(deletingActivity)}
+        title="Excluir atividade"
+        description={
+          deletingActivity
+            ? `Tem certeza que deseja excluir "${deletingActivity.title}" do cronograma de hoje?`
+            : ""
+        }
+        confirmLabel="Excluir atividade"
+        danger
+        busy={busy}
+        onCancel={() => setDeletingActivity(null)}
+        onConfirm={handleConfirmDeleteActivity}
+      />
 
       {freeModalOpen && (
         <div
