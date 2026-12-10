@@ -2,11 +2,12 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { Archive, BookOpen, ExternalLink, Pencil, Play, Plus, RotateCcw } from "lucide-react";
+import { Archive, BookOpen, ChevronDown, ChevronRight, ExternalLink, Pencil, Play, Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { startSessionAction } from "@/app/actions/schedule-timer-actions";
 import {
   createModuleAction,
   createTopicAction,
+  syncOfficialSyllabusAction,
   toggleArchiveModuleAction,
   updateModuleAction,
   updateTopicAction,
@@ -40,6 +41,9 @@ const VALIDATION_BADGE: Record<ValidationStatus, { label: string; tone: "green" 
 };
 
 export function DisciplinesIndexClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+
   const agg = useMemo(
     () =>
       aggregateEvaluations(
@@ -50,19 +54,60 @@ export function DisciplinesIndexClient({ snapshot }: { snapshot: WorkspaceSnapsh
     [snapshot]
   );
 
+  async function handleSyncOfficial() {
+    setSyncBusy(true);
+    setSyncMsg(null);
+    const res = await syncOfficialSyllabusAction();
+    setSyncBusy(false);
+    if (!res.ok) {
+      setSyncMsg({ kind: "error", message: res.error ?? "Erro ao sincronizar grade." });
+    } else if (res.data) {
+      const { addedModules, addedTopics } = res.data;
+      setSyncMsg({
+        kind: "success",
+        message:
+          addedModules === 0 && addedTopics === 0
+            ? "Grade curricular já está 100% atualizada com a IS 00-003H / Portaria 9.592/SPL."
+            : `Grade sincronizada sem duplicatas: +${addedModules} módulos e +${addedTopics} assuntos adicionados.`,
+      });
+    }
+  }
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-white">
-          Disciplinas e Conteúdo Programático (PP ANAC)
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-400">
-          As 5 matérias do exame teórico. Leitura concluída dos livros não equivale a domínio — o domínio considera evidências e revisões.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-white">
+            Disciplinas e Conteúdo Programático (PP ANAC)
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-400">
+            As 5 matérias oficiais do exame PPA (IS 00-003H / Portaria 9.592/SPL). Leitura concluída dos livros não equivale a domínio — o domínio considera evidências e revisões.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={syncBusy}
+          onClick={handleSyncOfficial}
+          className="inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50 shrink-0"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? "animate-spin" : ""}`} />
+          {syncBusy ? "Sincronizando..." : "Sincronizar Grade Oficial ANAC"}
+        </button>
       </div>
+
+      {syncMsg && (
+        <StatusBanner
+          kind={syncMsg.kind}
+          message={syncMsg.message}
+          onDismiss={() => setSyncMsg(null)}
+        />
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {snapshot.disciplines.map((d) => {
+          const discModules = snapshot.modules.filter(
+            (m) => m.discipline_id === d.id && !m.archived_at
+          );
           const discTopics = snapshot.topics.filter(
             (t) => t.discipline_id === d.id && !t.archived_at
           );
@@ -86,8 +131,10 @@ export function DisciplinesIndexClient({ snapshot }: { snapshot: WorkspaceSnapsh
 
               <div className="space-y-2 border-t border-slate-800 pt-3 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Assuntos ativos:</span>
-                  <span className="font-mono text-slate-200">{discTopics.length}</span>
+                  <span className="text-slate-400">Módulos / Assuntos:</span>
+                  <span className="font-mono text-slate-200">
+                    {discModules.length} mód. • {discTopics.length} itens
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Tempo acumulado:</span>
@@ -194,6 +241,9 @@ export function DisciplineDetailClient({
 
   const [addingSubTo, setAddingSubTo] = useState<SyllabusTopic | null>(null);
   const [subTitle, setSubTitle] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<LearningStatus | "all">("all");
+  const [collapsedModIds, setCollapsedModIds] = useState<Record<string, boolean>>({});
 
   const modules = snapshot.modules.filter(
     (m) => m.discipline_id === discipline.id && (showArchived || !m.archived_at)
@@ -417,6 +467,53 @@ export function DisciplineDetailClient({
         </Card>
       </div>
 
+      {/* Barra de busca e filtros por status */}
+      <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+        <div className="relative flex-1">
+          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filtrar assunto, descrição ou subassunto..."
+            className="w-full rounded-lg border border-slate-700 bg-[#0c1322] pl-8 pr-3 py-2 text-xs text-white placeholder-slate-500"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filtrar por status de aprendizagem"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as LearningStatus | "all")}
+            className="rounded-lg border border-slate-700 bg-[#0c1322] px-2.5 py-2 text-xs text-white"
+          >
+            <option value="all">Todos os status</option>
+            {Object.entries(LEARNING_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              const allCollapsed = modules.every((m) => collapsedModIds[m.id]);
+              if (allCollapsed) {
+                setCollapsedModIds({});
+              } else {
+                const next: Record<string, boolean> = {};
+                modules.forEach((m) => {
+                  next[m.id] = true;
+                });
+                setCollapsedModIds(next);
+              }
+            }}
+            className="rounded-lg border border-slate-700 bg-[#0c1322] px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+          >
+            {modules.every((m) => collapsedModIds[m.id]) ? "Expandir todos" : "Recolher todos"}
+          </button>
+        </div>
+      </div>
+
       {/* Lista hierárquica */}
       {modules.length === 0 ? (
         <EmptyState
@@ -426,23 +523,63 @@ export function DisciplineDetailClient({
       ) : (
         <div className="space-y-4">
           {modules.map((mod) => {
-            const modTopics = topics.filter(
+            const allModTopics = topics.filter(
               (t) => t.module_id === mod.id && t.parent_topic_id === null
             );
+            const q = searchQuery.trim().toLowerCase();
+            const modTopics = allModTopics.filter((topic) => {
+              const subtopics = topics.filter((s) => s.parent_topic_id === topic.id);
+              const matchesStatus =
+                statusFilter === "all" ||
+                topic.learning_status === statusFilter ||
+                subtopics.some((s) => s.learning_status === statusFilter);
+              if (!matchesStatus) return false;
+              if (!q) return true;
+              return (
+                topic.title.toLowerCase().includes(q) ||
+                (topic.description ?? "").toLowerCase().includes(q) ||
+                subtopics.some((s) => s.title.toLowerCase().includes(q)) ||
+                mod.title.toLowerCase().includes(q)
+              );
+            });
+            if ((q || statusFilter !== "all") && modTopics.length === 0) {
+              return null;
+            }
+            const masteredOrStudied = allModTopics.filter(
+              (t) =>
+                t.learning_status === "studied" ||
+                t.learning_status === "reviewing" ||
+                t.learning_status === "mastered"
+            ).length;
+            const isCollapsed = Boolean(collapsedModIds[mod.id]) && !q && statusFilter === "all";
             const valBadge = VALIDATION_BADGE[mod.validation_status];
             return (
               <Card key={mod.id}>
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
-                  <div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedModIds((prev) => ({ ...prev, [mod.id]: !prev[mod.id] }))
+                    }
+                    className="text-left flex-1 min-w-0"
+                  >
                     <div className="flex flex-wrap items-center gap-2">
+                      {isCollapsed ? (
+                        <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-cyan-300 shrink-0" />
+                      )}
                       <h3 className="text-base font-semibold text-white">{mod.title}</h3>
                       <Badge tone={valBadge.tone}>{valBadge.label}</Badge>
+                      <Badge tone="neutral">
+                        {masteredOrStudied}/{allModTopics.length} avançados
+                      </Badge>
                       {mod.archived_at && <Badge tone="red">Arquivado</Badge>}
                     </div>
                     {mod.description && (
-                      <p className="text-xs text-slate-400 mt-1">{mod.description}</p>
+                      <p className="text-xs text-slate-400 mt-1 pl-6">{mod.description}</p>
                     )}
-                  </div>
+                  </button>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -487,6 +624,7 @@ export function DisciplineDetailClient({
                   </div>
                 </div>
 
+                {!isCollapsed && (
                 <div className="mt-3 space-y-2.5">
                   {modTopics.map((topic) => {
                     const subtopics = topics.filter((s) => s.parent_topic_id === topic.id);
@@ -677,6 +815,7 @@ export function DisciplineDetailClient({
                     );
                   })}
                 </div>
+                )}
               </Card>
             );
           })}

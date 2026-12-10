@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { ensureWorkspaceInitialized } from "@/services/bootstrap-service";
+import { ensureWorkspaceInitialized, syncOfficialSyllabusForUser } from "@/services/bootstrap-service";
 import type {
   AeroCreditMovement,
   Discipline,
@@ -86,8 +86,17 @@ async function fetchWorkspaceSnapshotUncached(
   const profileData = results[0].data as StudentProfile | null;
   const prefsData = results[1].data as StudyPreferences | null;
 
+  const needsV2SyllabusSync =
+    Boolean(profileData && prefsData && profileData.seed_completed) &&
+    !(results[2].data ?? []).some((s: { title?: string }) =>
+      String(s.title ?? "").includes("Portaria nº 9.592/SPL")
+    );
+
   if (!profileData || !prefsData || !profileData.seed_completed) {
     await ensureWorkspaceInitialized(supabase, user);
+    results = await queryAllWorkspaceTables(supabase, user.id);
+  } else if (needsV2SyllabusSync) {
+    await syncOfficialSyllabusForUser(supabase, user.id);
     results = await queryAllWorkspaceTables(supabase, user.id);
   }
 

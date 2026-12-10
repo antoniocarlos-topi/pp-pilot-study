@@ -1,5 +1,6 @@
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { notifyWorkspaceRefresh } from "@/lib/workspace-sync";
+import { syncOfficialSyllabusForUser } from "@/services/bootstrap-service";
 import {
   materialInputSchema,
   settingsUpdateSchema,
@@ -305,5 +306,21 @@ export async function updateSettingsAction(
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Erro ao salvar configurações." };
+  }
+}
+
+export async function syncOfficialSyllabusAction(): Promise<
+  ActionResult<{ addedModules: number; addedTopics: number; archivedLegacy: number }>
+> {
+  try {
+    const { supabase, user } = await getAuthedClient();
+    const res = await syncOfficialSyllabusForUser(supabase, user.id);
+    notifyWorkspaceRefresh();
+    return { ok: true, data: res };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "Erro ao sincronizar grade oficial.",
+    };
   }
 }

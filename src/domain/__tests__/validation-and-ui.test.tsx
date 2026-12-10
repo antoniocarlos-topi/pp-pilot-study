@@ -23,6 +23,7 @@ import { PersistentTimerBar } from "@/components/PersistentTimerBar";
 import { PerformanceClient } from "@/components/PerformanceClient";
 import { SimuladosClient } from "@/components/SimuladosClient";
 import { DashboardClient } from "@/components/DashboardClient";
+import { INITIAL_DISCIPLINES_SEED, VERIFIED_ANAC_SOURCES } from "@/data/anac-syllabus-seed";
 import type { WorkspaceSnapshot } from "@/services/workspace-data";
 import type { Discipline, StudyPreferences, StudySession } from "@/types/domain";
 
@@ -251,5 +252,46 @@ describe("Componentes de UI com dados reais e estados vazios (20.7)", () => {
     render(<SimuladosClient snapshot={snap} />);
     expect(screen.getByText(/Aero Simulados — Registro Manual & Créditos/i)).toBeInTheDocument();
     expect(screen.getByText(/Nenhuma avaliação recente registrada/i)).toBeInTheDocument();
+  });
+
+  it("valida integridade da grade curricular ANAC PPA sem módulos/assuntos duplicados e com fontes válidas", () => {
+    const sourceKeys = new Set(VERIFIED_ANAC_SOURCES.map((s) => s.key));
+    expect(INITIAL_DISCIPLINES_SEED).toHaveLength(5);
+
+    const discSlugs = new Set<string>();
+    let totalModules = 0;
+    let totalTopics = 0;
+
+    for (const disc of INITIAL_DISCIPLINES_SEED) {
+      expect(discSlugs.has(disc.slug)).toBe(false);
+      discSlugs.add(disc.slug);
+
+      const modTitles = new Set<string>();
+      const topicTitles = new Set<string>();
+
+      for (const mod of disc.modules) {
+        expect(sourceKeys.has(mod.source_key)).toBe(true);
+        const mNorm = mod.title.trim().toLowerCase().replace(/\s+/g, " ");
+        expect(modTitles.has(mNorm)).toBe(false);
+        modTitles.add(mNorm);
+        totalModules += 1;
+
+        for (const top of mod.topics) {
+          const tNorm = top.title.trim().toLowerCase().replace(/\s+/g, " ");
+          expect(topicTitles.has(tNorm)).toBe(false);
+          topicTitles.add(tNorm);
+          totalTopics += 1;
+
+          for (const sub of top.subtopics ?? []) {
+            const sNorm = sub.trim().toLowerCase().replace(/\s+/g, " ");
+            expect(topicTitles.has(sNorm)).toBe(false);
+            topicTitles.add(sNorm);
+          }
+        }
+      }
+    }
+
+    expect(totalModules).toBeGreaterThanOrEqual(31);
+    expect(totalTopics).toBeGreaterThanOrEqual(180);
   });
 });
