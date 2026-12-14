@@ -459,6 +459,35 @@ export function generateAdaptiveSchedule(params: {
     .filter((r) => r.status === "pending" || r.status === "rescheduled")
     .sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for));
   const usedReviewIds = new Set<string>();
+  const usedTopicIds = new Set<string>();
+
+  const pickNextTopic = <
+    T extends {
+      id: string;
+      learning_status: string;
+      total_errors: number;
+    },
+  >(
+    topics: T[],
+    preferErrors = false
+  ): T | undefined => {
+    const unused = topics.filter((t) => !usedTopicIds.has(t.id));
+    if (unused.length === 0) {
+      for (const t of topics) usedTopicIds.delete(t.id);
+    }
+    const pool = unused.length > 0 ? unused : topics;
+    const picked = preferErrors
+      ? pool.find((t) => t.learning_status === "needs_reinforcement") ??
+        pool.find((t) => t.total_errors > 0) ??
+        pool[0]
+      : pool.find((t) => t.learning_status === "needs_reinforcement") ??
+        pool.find((t) => t.learning_status === "studying") ??
+        pool.find((t) => t.learning_status === "not_started") ??
+        pool.find((t) => t.learning_status !== "mastered") ??
+        pool[0];
+    if (picked) usedTopicIds.add(picked.id);
+    return picked;
+  };
 
   for (let dayOffset = 0; dayOffset < params.daysCount; dayOffset++) {
     const dateKey = addDaysToDateKey(params.startDateKey, dayOffset);
@@ -600,10 +629,7 @@ export function generateAdaptiveSchedule(params: {
         objectiveInstruction = `Revisar anotações e erros anteriores. Motivo: ${matchingReview.reason}`;
       } else if (scheduleMode === "guided_weekly" && (dailyRule.exam_mode === "mixed" || dailyRule.exam_mode === "recovery")) {
         activityType = "review";
-        chosenTopic =
-          discTopics.find((t) => t.learning_status === "needs_reinforcement") ??
-          discTopics.find((t) => t.total_errors > 0) ??
-          discTopics[0];
+        chosenTopic = pickNextTopic(discTopics, true);
         title =
           dailyRule.exam_mode === "mixed"
             ? `Revisão Geral (${chosenPriority.code}): ${chosenTopic?.title ?? chosenPriority.name}`
@@ -614,17 +640,16 @@ export function generateAdaptiveSchedule(params: {
             : "Revisão curta e direcionada dos assuntos com maior taxa de erro.";
       } else if (
         studyCycleCount % 3 === 2 ||
-        (chosenPriority.effectiveAccuracy !== null && chosenPriority.effectiveAccuracy < 55)
+        (chosenPriority.effectiveAccuracy !== null &&
+          chosenPriority.effectiveAccuracy < 55 &&
+          studyCycleCount % 2 === 1)
       ) {
         // Alterna prática de questões da aula / Aero Simulados
         activityType =
           isSunday && studyCycleCount === 0 && params.preferences.sunday_intensity === "moderate"
             ? "aero_mock_exam"
             : "aero_questions";
-        chosenTopic =
-          discTopics.find((t) => t.learning_status === "needs_reinforcement") ??
-          discTopics.find((t) => t.total_errors > 0) ??
-          discTopics[0];
+        chosenTopic = pickNextTopic(discTopics, true);
         title =
           activityType === "aero_mock_exam"
             ? `Simulado — ${chosenPriority.code}`
@@ -633,12 +658,7 @@ export function generateAdaptiveSchedule(params: {
           "Resolver exercícios do assunto estudado, conferir explicação de cada alternativa e registrar dificuldades.";
       } else {
         // Estudo dirigido de assunto não iniciado, em estudo ou necessitando reforço
-        chosenTopic =
-          discTopics.find((t) => t.learning_status === "needs_reinforcement") ??
-          discTopics.find((t) => t.learning_status === "studying") ??
-          discTopics.find((t) => t.learning_status === "not_started") ??
-          discTopics.find((t) => t.learning_status !== "mastered") ??
-          discTopics[0];
+        chosenTopic = pickNextTopic(discTopics, false);
 
         activityType =
           chosenTopic?.learning_status === "needs_reinforcement"

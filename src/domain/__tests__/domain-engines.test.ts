@@ -993,4 +993,38 @@ describe("Guia Semanal PPA, Fórmulas e Simulados Diários (Seções 1, 7 e 8)",
     expect(weak[0].topic_slug).toBe("nav-vento");
     expect(weak[0].errorRatePercent).toBe(60);
   });
+
+  it("alterna teoria e questões entre tópicos distintos mesmo com acurácia histórica baixa", () => {
+    const disciplines = makeDisciplines();
+    const baseTopic = makeTopics(disciplines)[0];
+    const regTopics: SyllabusTopic[] = Array.from({ length: 6 }, (_, idx) => ({
+      ...baseTopic,
+      id: `21000000-0000-4000-8000-00000000000${idx + 1}`,
+      title: `Tópico REG ${idx + 1}`,
+      sort_order: idx + 1,
+    }));
+    const prefs: StudyPreferences = { ...makePreferences(), schedule_mode: "guided_weekly" };
+
+    const result = generateAdaptiveSchedule({
+      startDateKey: "2026-12-07",
+      daysCount: 1,
+      timezone: "America/Fortaleza",
+      preferences: prefs,
+      disciplines,
+      topics: regTopics,
+      evaluations: [],
+      fullMockExams: [],
+      reviews: [],
+      existingActivities: [],
+    });
+
+    const regularBlocks = result.activities.filter(
+      (a) => a.activity_type !== "break" && a.activity_type !== "aero_mock_exam"
+    );
+    expect(regularBlocks.length).toBeGreaterThanOrEqual(4);
+    const topicIds = regularBlocks.map((b) => b.topic_id);
+    expect(new Set(topicIds).size).toBe(regularBlocks.length);
+    expect(regularBlocks.some((b) => b.activity_type === "theory_study")).toBe(true);
+    expect(regularBlocks.some((b) => b.activity_type === "aero_questions")).toBe(true);
+  });
 });
