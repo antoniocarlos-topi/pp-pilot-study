@@ -31,6 +31,7 @@ import {
   computeDisciplinePriorities,
   getWeekBounds,
 } from "@/domain/schedule-engine";
+import { getDailyPlanForDate, getOrderedDailyStudyPlan } from "@/domain/daily-guide-engine";
 import {
   addDaysToDateKey,
   formatDateBR,
@@ -126,6 +127,16 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const hasOpenSession = snapshot.sessions.some(
     (s) => s.status === "running" || s.status === "paused"
   );
+
+  const orderedPlan = useMemo(
+    () => getOrderedDailyStudyPlan(snapshot.dailyStudyPlan),
+    [snapshot.dailyStudyPlan]
+  );
+  const todayRule = useMemo(
+    () => getDailyPlanForDate(todayKey, tz, snapshot.dailyStudyPlan),
+    [todayKey, tz, snapshot.dailyStudyPlan]
+  );
+  const scheduleMode = snapshot.preferences.schedule_mode ?? "guided_weekly";
 
   const latestAdaptation = snapshot.weeklyAdaptations[0] ?? null;
   const discMap = useMemo(
@@ -325,6 +336,9 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         </div>
         <div className="flex flex-wrap items-center gap-4 text-slate-300">
           <span>
+            Modo: <strong className="text-cyan-300">{scheduleMode === "guided_weekly" ? "Guia Semanal PPA" : "Adaptativo por Pesos"}</strong>
+          </span>
+          <span>
             Blocos: <strong className="font-mono text-white">{weeklyTotals.totalBlocks}</strong>
           </span>
           <span>
@@ -347,6 +361,44 @@ export function ScheduleClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           </span>
         </div>
       </div>
+
+      {/* Organização Semanal Obrigatória — Seção 1 do Guia */}
+      <Card className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              Organização Semanal Obrigatória (Guia PPA — Seg a Dom)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Todo dia termina com um simulado registrando nota, tempo, erros, assunto e explicação.
+            </p>
+          </div>
+          <Badge tone="cyan">Hoje: {todayRule.weekday_label}</Badge>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2">
+          {orderedPlan.map((d) => {
+            const isToday = d.weekday === todayRule.weekday;
+            return (
+              <div
+                key={d.weekday}
+                className={`rounded-lg border p-2.5 text-xs space-y-1 ${
+                  isToday
+                    ? "border-cyan-400 bg-cyan-500/10"
+                    : "border-slate-800 bg-[#080e1b]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-bold text-white">{d.weekday_label.split("-")[0]}</span>
+                  <Badge tone={d.subject_code ? "blue" : "amber"}>
+                    {d.subject_code ?? (d.exam_mode === "mixed" ? "Misto" : "Recup.")}
+                  </Badge>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-snug">{d.description}</p>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
 
       {overduePending.length > 0 && (
         <Card className="border-amber-500/40 bg-amber-950/20">

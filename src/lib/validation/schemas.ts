@@ -80,6 +80,7 @@ export const settingsUpdateSchema = z
     long_break_minutes: z.number().int().min(0).max(90),
     long_break_every_cycles: z.number().int().min(1).max(8),
     max_subject_share_percent: z.number().int().min(20).max(80),
+    schedule_mode: z.enum(["guided_weekly", "adaptive"]).optional().default("guided_weekly"),
     review_intervals_days: z
       .array(z.number().int().min(1).max(365))
       .min(1, "Informe pelo menos um intervalo de revisão"),

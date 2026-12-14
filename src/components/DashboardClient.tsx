@@ -4,6 +4,8 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  BookOpen,
+  Calculator,
   CheckCircle2,
   Coffee,
   Pencil,
@@ -24,6 +26,7 @@ import {
 } from "@/app/actions/schedule-timer-actions";
 import { ActivityEditorModal } from "@/components/ActivityEditorModal";
 import { computeDisciplinePriorities } from "@/domain/schedule-engine";
+import { getDailyMissionStatus } from "@/domain/daily-guide-engine";
 import { computeCreditBalance } from "@/domain/evaluations-engine";
 import { prioritizeReviews } from "@/domain/review-engine";
 import { computeReadinessIndex } from "@/domain/readiness-engine";
@@ -186,6 +189,17 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     return diffDaysDateKeys(todayKey, snapshot.profile.exam_date);
   }, [snapshot.profile.exam_date, todayKey]);
 
+  const dailyMission = useMemo(
+    () =>
+      getDailyMissionStatus({
+        dateKey: todayKey,
+        timezone: tz,
+        planRows: snapshot.dailyStudyPlan,
+        mockExams: snapshot.mockExams,
+      }),
+    [todayKey, tz, snapshot.dailyStudyPlan, snapshot.mockExams]
+  );
+
   async function handleGenerateToday() {
     setBusy(true);
     setFeedback(null);
@@ -323,6 +337,60 @@ export function DashboardClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           </Link>
         </div>
       </div>
+
+      {/* Missão Obrigatória do Dia — Guia Semanal PPA */}
+      <Card className="border-cyan-500/30 bg-gradient-to-r from-[#0c1528] to-[#09101f]">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="cyan">{dailyMission.rule.weekday_label} • Guia PPA</Badge>
+              {dailyMission.matchingExamCompleted ? (
+                <Badge tone="green">
+                  Simulado diário concluído ({dailyMission.latestTodayScore?.toFixed(0)}%)
+                </Badge>
+              ) : (
+                <Badge tone="amber">Simulado diário obrigatório pendente</Badge>
+              )}
+            </div>
+            <h2 className="text-sm sm:text-base font-bold text-white">
+              {dailyMission.rule.focus_title}
+            </h2>
+            <p className="text-xs text-slate-300">{dailyMission.rule.description}</p>
+          </div>
+
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <Link
+              href={
+                dailyMission.rule.subject_code
+                  ? `/aulas?materia=${dailyMission.rule.subject_code}`
+                  : "/aulas"
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Aulas de Hoje
+            </Link>
+            <Link
+              href="/aulas?aba=formulas"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              <Calculator className="h-3.5 w-3.5 text-cyan-300" />
+              Fórmulas / CR-3
+            </Link>
+            <Link
+              href={
+                dailyMission.rule.subject_code
+                  ? `/simulados?materia=${dailyMission.rule.subject_code}`
+                  : "/simulados"
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+            >
+              <Target className="h-3.5 w-3.5" />
+              Fazer Simulado do Dia
+            </Link>
+          </div>
+        </div>
+      </Card>
 
       {/* Flight Deck: Panorama da Banca, Créditos e Próxima Missão */}
       <div className="rounded-xl border border-blue-500/30 bg-gradient-to-r from-[#0c162b] via-[#0c1322] to-[#0a1628] p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

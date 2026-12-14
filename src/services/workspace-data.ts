@@ -3,11 +3,16 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { ensureWorkspaceInitialized, syncOfficialSyllabusForUser } from "@/services/bootstrap-service";
 import type {
   AeroCreditMovement,
+  DailyStudyPlanRule,
   Discipline,
   Evaluation,
   FullMockExam,
   Goal,
+  Lesson,
   Material,
+  MockExam,
+  QuestionAttempt,
+  QuestionPublic,
   ReviewHistoryEntry,
   ReviewItem,
   ScheduleActivity,
@@ -15,6 +20,7 @@ import type {
   SessionEvent,
   StudentProfile,
   StudyPreferences,
+  StudyProgressEntry,
   StudySession,
   SyllabusModule,
   SyllabusSource,
@@ -43,6 +49,12 @@ export interface WorkspaceSnapshot {
   reviewHistory: ReviewHistoryEntry[];
   weeklyAdaptations: WeeklyAdaptation[];
   goals: Goal[];
+  dailyStudyPlan: DailyStudyPlanRule[];
+  lessons: Lesson[];
+  questions: QuestionPublic[];
+  mockExams: MockExam[];
+  questionAttempts: QuestionAttempt[];
+  studyProgress: StudyProgressEntry[];
 }
 
 async function queryAllWorkspaceTables(supabase: SupabaseClient, userId: string) {
@@ -64,6 +76,12 @@ async function queryAllWorkspaceTables(supabase: SupabaseClient, userId: string)
     supabase.from("review_history").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(100),
     supabase.from("weekly_adaptations").select("*").eq("user_id", userId).order("week_start", { ascending: false }).limit(12),
     supabase.from("goals").select("*").eq("user_id", userId).order("created_at", { ascending: false }),
+    supabase.from("daily_study_plan").select("*").order("weekday"),
+    supabase.from("lessons").select("*").order("order_index"),
+    supabase.from("questions").select("*").eq("is_active", true).order("subject_code").order("created_at"),
+    supabase.from("mock_exams").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
+    supabase.from("question_attempts").select("*").eq("user_id", userId).order("attempted_at", { ascending: false }).limit(400),
+    supabase.from("study_progress").select("*").eq("user_id", userId).order("updated_at", { ascending: false }),
   ]);
 }
 
@@ -118,6 +136,12 @@ async function fetchWorkspaceSnapshotUncached(
     reviewHistRes,
     weeklyRes,
     goalsRes,
+    dailyPlanRes,
+    lessonsRes,
+    questionsRes,
+    mockExamsRes,
+    questionAttemptsRes,
+    studyProgressRes,
   ] = results;
 
   const firstError =
@@ -137,7 +161,13 @@ async function fetchWorkspaceSnapshotUncached(
     reviewsRes.error ||
     reviewHistRes.error ||
     weeklyRes.error ||
-    goalsRes.error;
+    goalsRes.error ||
+    dailyPlanRes.error ||
+    lessonsRes.error ||
+    questionsRes.error ||
+    mockExamsRes.error ||
+    questionAttemptsRes.error ||
+    studyProgressRes.error;
 
   if (firstError) {
     throw new Error(`Erro ao carregar dados do estudante: ${firstError.message}`);
@@ -183,6 +213,12 @@ async function fetchWorkspaceSnapshotUncached(
     reviewHistory: (reviewHistRes.data ?? []) as ReviewHistoryEntry[],
     weeklyAdaptations: (weeklyRes.data ?? []) as WeeklyAdaptation[],
     goals: (goalsRes.data ?? []) as Goal[],
+    dailyStudyPlan: (dailyPlanRes.data ?? []) as DailyStudyPlanRule[],
+    lessons: (lessonsRes.data ?? []) as Lesson[],
+    questions: (questionsRes.data ?? []) as QuestionPublic[],
+    mockExams: (mockExamsRes.data ?? []) as MockExam[],
+    questionAttempts: (questionAttemptsRes.data ?? []) as QuestionAttempt[],
+    studyProgress: (studyProgressRes.data ?? []) as StudyProgressEntry[],
   };
 }
 

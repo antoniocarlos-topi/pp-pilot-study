@@ -18,6 +18,7 @@ import {
   zonedDateTimeToUtc,
 } from "@/lib/timezone";
 import { Badge, Card, ConfirmModal, EmptyState, StatusBanner } from "@/components/ui/primitives";
+import { DailyMockExamsClient } from "@/components/DailyMockExamsClient";
 import type { WorkspaceSnapshot } from "@/services/workspace-data";
 import type { Evaluation } from "@/types/domain";
 
@@ -271,16 +272,19 @@ export function SimuladosClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   }, [sections, snapshot.disciplines]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-white">
-            Aero Simulados — Registro Manual & Créditos
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400">
-            Gestão externa sem hospedar banco de questões ou simular integração automática inexistente.
-          </p>
-        </div>
+    <div className="space-y-8">
+      <DailyMockExamsClient snapshot={snapshot} />
+
+      <div className="border-t border-slate-800 pt-6 space-y-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-white">
+              Aero Simulados — Registro Manual &amp; Créditos
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-400">
+              Gestão externa sem hospedar banco de questões ou simular integração automática inexistente.
+            </p>
+          </div>
 
         {snapshot.profile.aero_simulados_url ? (
           <a
@@ -876,6 +880,7 @@ export function SimuladosClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         onConfirm={handleConfirmDeleteEval}
         onCancel={() => setDeletingEvalId(null)}
       />
+      </div>
     </div>
   );
 }

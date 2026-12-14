@@ -36,6 +36,19 @@ import {
   exportReportToCsv,
   exportReportToPdfBuffer,
 } from "@/domain/reports-engine";
+import {
+  DEFAULT_DAILY_STUDY_PLAN,
+  computeWeakTopics,
+  getDailyMissionStatus,
+  getDailyPlanForDate,
+} from "@/domain/daily-guide-engine";
+import {
+  solveAltitudesAndPerformance,
+  solveChartScale,
+  solveCoordinatesAndTime,
+  solveEstimatedNavigation,
+  solveWindTriangle,
+} from "@/domain/formulas-engine";
 import type {
   AeroCreditMovement,
   Discipline,
@@ -811,5 +824,173 @@ describe("Índice de Prontidão e Relatórios (20.5)", () => {
 
     const pdf = exportReportToPdfBuffer(report);
     expect(pdf.byteLength).toBeGreaterThan(500);
+  });
+});
+
+describe("Guia Semanal PPA, Fórmulas e Simulados Diários (Seções 1, 7 e 8)", () => {
+  it("aplica organização semanal obrigatória (Seg=REG, Ter=MET, Qua=NAV, Qui=TV, Sex=CTA, Sáb=Misto, Dom=Recuperação) encerrando todo dia com simulado", () => {
+    const disciplines = makeDisciplines();
+    const topics = makeTopics(disciplines);
+    const prefs: StudyPreferences = { ...makePreferences(), schedule_mode: "guided_weekly" };
+
+    // 2026-12-07 é segunda-feira; 2026-12-13 é domingo
+    const result = generateAdaptiveSchedule({
+      startDateKey: "2026-12-07",
+      daysCount: 7,
+      timezone: "America/Fortaleza",
+      preferences: prefs,
+      disciplines,
+      topics,
+      evaluations: [],
+      fullMockExams: [],
+      reviews: [],
+      existingActivities: [],
+    });
+
+    const expectedByDate: Array<[string, string | null]> = [
+      ["2026-12-07", "REG"],
+      ["2026-12-08", "MET"],
+      ["2026-12-09", "NAV"],
+      ["2026-12-10", "TV"],
+      ["2026-12-11", "CTA"],
+    ];
+
+    for (const [dateKey, expectedCode] of expectedByDate) {
+      const dayStudy = result.activities.filter(
+        (a) => a.activity_date === dateKey && a.activity_type !== "break"
+      );
+      expect(dayStudy.length).toBeGreaterThan(1);
+      const disc = disciplines.find((d) => d.code === expectedCode)!;
+      expect(dayStudy.every((a) => a.discipline_id === disc.id)).toBe(true);
+      expect(dayStudy[dayStudy.length - 1].activity_type).toBe("aero_mock_exam");
+    }
+
+    // Sábado (misto) e Domingo (recuperação) também terminam com aero_mock_exam
+    for (const weekendDate of ["2026-12-12", "2026-12-13"]) {
+      const dayStudy = result.activities.filter(
+        (a) => a.activity_date === weekendDate && a.activity_type !== "break"
+      );
+      expect(dayStudy.length).toBeGreaterThanOrEqual(2);
+      expect(dayStudy[dayStudy.length - 1].activity_type).toBe("aero_mock_exam");
+    }
+
+    const monRule = getDailyPlanForDate("2026-12-07", "America/Fortaleza", DEFAULT_DAILY_STUDY_PLAN);
+    expect(monRule.subject_code).toBe("REG");
+
+    const missionPending = getDailyMissionStatus({
+      dateKey: "2026-12-07",
+      timezone: "America/Fortaleza",
+      planRows: DEFAULT_DAILY_STUDY_PLAN,
+      mockExams: [],
+    });
+    expect(missionPending.matchingExamCompleted).toBe(false);
+
+    const missionDone = getDailyMissionStatus({
+      dateKey: "2026-12-07",
+      timezone: "America/Fortaleza",
+      planRows: DEFAULT_DAILY_STUDY_PLAN,
+      mockExams: [
+        {
+          id: "m1",
+          user_id: USER_ID,
+          exam_date: "2026-12-07",
+          subject_code: "REG",
+          exam_type: "daily_subject",
+          difficulty_filter: "all",
+          topic_slug: null,
+          question_count: 10,
+          correct_count: 8,
+          wrong_count: 2,
+          score: 80,
+          duration_seconds: 420,
+          status: "completed",
+          started_at: "2026-12-07T19:00:00Z",
+          completed_at: "2026-12-07T19:07:00Z",
+          created_at: "2026-12-07T19:00:00Z",
+        },
+      ],
+    });
+    expect(missionDone.matchingExamCompleted).toBe(true);
+    expect(missionDone.latestTodayScore).toBe(80);
+  });
+
+  it("calcula corretamente fórmulas aeronáuticas passo a passo da Seção 7 e ranqueia tópicos fracos", () => {
+    const navEst = solveEstimatedNavigation({
+      solveFor: "T",
+      distanceNm: 165,
+      speedKt: 110,
+      minutes: 0,
+      fuelBurnLph: 36,
+      usableFuelL: 140,
+    });
+    expect(navEst.result).toContain("1h 30min");
+    expect(navEst.result).toContain("54.0 L");
+
+    const coords = solveCoordinatesAndTime({
+      latDegDiff: 3,
+      latMinDiff: 30,
+      lonDegDiff: 15,
+      lonDirection: "W",
+      baseUtcMinutes: 17 * 60 + 30,
+      timezoneOffsetHours: -3,
+    });
+    expect(coords.result).toContain("210 NM");
+    expect(coords.result).toContain("14:30");
+
+    const wind = solveWindTriangle({
+      courseDeg: 90,
+      tasKt: 120,
+      windFromDeg: 90,
+      windSpeedKt: 20,
+    });
+    expect(wind.result).toContain("GS = 100.0 kt");
+    expect(wind.result).toContain("090°");
+
+    const scale = solveChartScale({ mapDistanceCm: 10, scaleDenominator: 1000000 });
+    expect(scale.result).toContain("100.00 km");
+
+    const alt = solveAltitudesAndPerformance({
+      elevationFt: 2000,
+      qnhHpa: 1003.2,
+      oatCelsius: 31,
+    });
+    expect(alt.result).toContain("2.300 ft");
+    expect(alt.warning).toContain("POH");
+
+    const weak = computeWeakTopics(
+      [
+        {
+          id: "sp1",
+          user_id: USER_ID,
+          subject_code: "NAV",
+          topic_slug: "nav-vento",
+          topic_title: "Triângulo do Vento",
+          status: "needs_review",
+          mastery_level: 40,
+          attempts_count: 5,
+          correct_count: 2,
+          wrong_count: 3,
+          last_studied_at: "2026-12-07T18:00:00Z",
+          updated_at: "2026-12-07T18:00:00Z",
+        },
+        {
+          id: "sp2",
+          user_id: USER_ID,
+          subject_code: "REG",
+          topic_slug: "reg-luzes",
+          topic_title: "Luzes",
+          status: "mastered",
+          mastery_level: 100,
+          attempts_count: 4,
+          correct_count: 4,
+          wrong_count: 0,
+          last_studied_at: "2026-12-07T18:00:00Z",
+          updated_at: "2026-12-07T18:00:00Z",
+        },
+      ],
+      []
+    );
+    expect(weak[0].topic_slug).toBe("nav-vento");
+    expect(weak[0].errorRatePercent).toBe(60);
   });
 });

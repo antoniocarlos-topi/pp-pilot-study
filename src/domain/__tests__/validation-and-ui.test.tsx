@@ -23,6 +23,9 @@ import { PersistentTimerBar } from "@/components/PersistentTimerBar";
 import { PerformanceClient } from "@/components/PerformanceClient";
 import { SimuladosClient } from "@/components/SimuladosClient";
 import { DashboardClient } from "@/components/DashboardClient";
+import { AulasClient } from "@/components/AulasClient";
+import { FormulasLabClient } from "@/components/FormulasLabClient";
+import { DEFAULT_DAILY_STUDY_PLAN } from "@/domain/daily-guide-engine";
 import { INITIAL_DISCIPLINES_SEED, VERIFIED_ANAC_SOURCES } from "@/data/anac-syllabus-seed";
 import type { WorkspaceSnapshot } from "@/services/workspace-data";
 import type { Discipline, StudyPreferences, StudySession } from "@/types/domain";
@@ -106,6 +109,12 @@ const makeSnapshot = (): WorkspaceSnapshot => {
     reviewHistory: [],
     weeklyAdaptations: [],
     goals: [],
+    dailyStudyPlan: DEFAULT_DAILY_STUDY_PLAN,
+    lessons: [],
+    questions: [],
+    mockExams: [],
+    questionAttempts: [],
+    studyProgress: [],
   };
 };
 
@@ -250,8 +259,15 @@ describe("Componentes de UI com dados reais e estados vazios (20.7)", () => {
     expect(screen.getByText(/Nenhuma atividade gerada para hoje/i)).toBeInTheDocument();
 
     render(<SimuladosClient snapshot={snap} />);
+    expect(screen.getByText(/Simulados Diários PPA/i)).toBeInTheDocument();
     expect(screen.getByText(/Aero Simulados — Registro Manual & Créditos/i)).toBeInTheDocument();
     expect(screen.getByText(/Nenhuma avaliação recente registrada/i)).toBeInTheDocument();
+
+    render(<AulasClient snapshot={snap} />);
+    expect(screen.getByText(/Aulas Estruturadas & Fórmulas PPA\/ANAC/i)).toBeInTheDocument();
+
+    render(<FormulasLabClient />);
+    expect(screen.getByText(/Laboratório Interativo de Fórmulas e Procedimentos/i)).toBeInTheDocument();
   });
 
   it("valida integridade da grade curricular ANAC PPA sem módulos/assuntos duplicados e com fontes válidas", () => {

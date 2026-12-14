@@ -65,6 +65,21 @@ export type CreditMovementType = "credit_add" | "credit_use" | "adjustment";
 
 export type SundayIntensity = "light" | "moderate" | "off";
 
+export type ScheduleMode = "guided_weekly" | "adaptive";
+
+export type QuestionOptionKey = "A" | "B" | "C" | "D";
+
+export type QuestionDifficulty = "easy" | "medium" | "hard";
+
+export type MockExamType =
+  | "daily_subject"
+  | "saturday_mixed"
+  | "sunday_recovery"
+  | "topic_practice"
+  | "custom";
+
+export type MockExamDifficultyFilter = "all" | "easy" | "medium" | "hard";
+
 export interface AlgorithmWeights {
   insufficient_performance: number; // default 30
   review_urgency: number; // default 25
@@ -117,6 +132,7 @@ export interface StudyPreferences {
   long_break_minutes: number;
   long_break_every_cycles: number;
   max_subject_share_percent: number;
+  schedule_mode?: ScheduleMode;
   review_intervals_days: number[];
   algorithm_weights: AlgorithmWeights;
   readiness_weights: ReadinessWeights;
@@ -409,4 +425,175 @@ export interface AuditLog {
   new_data: Record<string, unknown> | null;
   reason: string | null;
   created_at: string;
+}
+
+export interface DailyStudyPlanRule {
+  id: string;
+  weekday: number; // 0=Dom .. 6=Sab
+  weekday_label: string;
+  subject_code: DisciplineCode | null;
+  focus_title: string;
+  exam_mode: "subject" | "mixed" | "recovery";
+  requires_mock_exam: boolean;
+  recommended_question_count: number;
+  description: string;
+}
+
+export interface LessonDefinition {
+  term: string;
+  definition: string;
+}
+
+export interface LessonSolvedExample {
+  title: string;
+  statement: string;
+  formula: string;
+  units: string;
+  substitution: string;
+  result: string;
+  verification: string;
+  notes?: string;
+}
+
+export interface Lesson {
+  id: string;
+  slug: string;
+  subject_code: DisciplineCode;
+  module_title: string;
+  topic_title: string;
+  official_reference: string;
+  is_complementary: boolean;
+  is_calculation: boolean;
+  difficulty: QuestionDifficulty;
+  estimated_minutes: number;
+  order_index: number;
+  summary: string;
+  content_markdown: string;
+  definitions: LessonDefinition[];
+  diagram_key: string | null;
+  solved_examples: LessonSolvedExample[];
+  key_takeaways: string[];
+  created_at: string;
+}
+
+export interface QuestionPublic {
+  id: string;
+  subject_code: DisciplineCode;
+  lesson_id: string | null;
+  topic_slug: string;
+  topic_title: string;
+  statement: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  difficulty: QuestionDifficulty;
+  source: string;
+  is_calculation: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface StepByStepSolution {
+  formula: string;
+  units: string;
+  substitution: string;
+  result: string;
+  verification: string;
+}
+
+export interface QuestionAttemptFeedback {
+  question_id: string;
+  selected_option: QuestionOptionKey;
+  is_correct: boolean;
+  correct_option: QuestionOptionKey;
+  explanation: string;
+  option_explanations: Record<QuestionOptionKey, string>;
+  step_by_step_solution: StepByStepSolution | null;
+  subject_code: DisciplineCode;
+  topic_slug: string;
+  topic_title: string;
+}
+
+export interface MockExam {
+  id: string;
+  user_id: string;
+  exam_date: string;
+  subject_code: DisciplineCode | null;
+  exam_type: MockExamType;
+  difficulty_filter: MockExamDifficultyFilter;
+  topic_slug: string | null;
+  question_count: number;
+  correct_count: number;
+  wrong_count: number;
+  score: number;
+  duration_seconds: number;
+  status: "in_progress" | "completed";
+  started_at: string;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface MockExamQuestionItem {
+  question_id: string;
+  order_index: number;
+  is_review_repeat: boolean;
+  subject_code: DisciplineCode;
+  lesson_id: string | null;
+  topic_slug: string;
+  topic_title: string;
+  statement: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  difficulty: QuestionDifficulty;
+  source: string;
+  is_calculation: boolean;
+}
+
+export interface MockExamGradedItem extends MockExamQuestionItem {
+  selected_option: QuestionOptionKey | null;
+  is_correct: boolean;
+  elapsed_seconds: number;
+  correct_option: QuestionOptionKey;
+  explanation: string;
+  option_explanations: Record<QuestionOptionKey, string>;
+  step_by_step_solution: StepByStepSolution | null;
+}
+
+export interface MockExamReviewPayload {
+  exam: MockExam;
+  items: MockExamGradedItem[];
+  flagged_review_topics?: string[];
+}
+
+export interface QuestionAttempt {
+  id: string;
+  user_id: string;
+  question_id: string;
+  mock_exam_id: string | null;
+  lesson_id: string | null;
+  subject_code: DisciplineCode;
+  topic_slug: string;
+  topic_title: string;
+  selected_option: QuestionOptionKey;
+  is_correct: boolean;
+  elapsed_seconds: number;
+  attempted_at: string;
+}
+
+export interface StudyProgressEntry {
+  id: string;
+  user_id: string;
+  subject_code: DisciplineCode;
+  topic_slug: string;
+  topic_title: string;
+  status: "not_started" | "studying" | "studied" | "needs_review" | "mastered";
+  mastery_level: number;
+  attempts_count: number;
+  correct_count: number;
+  wrong_count: number;
+  last_studied_at: string | null;
+  updated_at: string;
 }

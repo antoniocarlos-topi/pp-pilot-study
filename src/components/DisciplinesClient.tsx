@@ -375,14 +375,23 @@ export function DisciplineDetailClient({
           </h1>
           <p className="text-xs sm:text-sm text-slate-400">{discipline.description}</p>
         </div>
-        <label className="inline-flex items-center gap-2 text-xs text-slate-300">
-          <input
-            type="checkbox"
-            checked={showArchived}
-            onChange={(e) => setShowArchived(e.target.checked)}
-          />
-          Mostrar itens arquivados
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href={`/aulas?materia=${discipline.code}`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            Abrir Aulas &amp; Exercícios de {discipline.code}
+          </Link>
+          <label className="inline-flex items-center gap-2 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={showArchived}
+              onChange={(e) => setShowArchived(e.target.checked)}
+            />
+            Mostrar itens arquivados
+          </label>
+        </div>
       </div>
 
       {feedback && (

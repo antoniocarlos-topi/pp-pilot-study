@@ -281,6 +281,7 @@ export async function updateSettingsAction(
         long_break_minutes: parsed.long_break_minutes,
         long_break_every_cycles: parsed.long_break_every_cycles,
         max_subject_share_percent: parsed.max_subject_share_percent,
+        schedule_mode: parsed.schedule_mode,
         review_intervals_days: parsed.review_intervals_days,
         algorithm_weights: parsed.algorithm_weights,
         readiness_weights: parsed.readiness_weights,

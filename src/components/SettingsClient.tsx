@@ -64,6 +64,9 @@ export function SettingsClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const [maxShare, setMaxShare] = useState(
     String(snapshot.preferences.max_subject_share_percent)
   );
+  const [scheduleMode, setScheduleMode] = useState<"guided_weekly" | "adaptive">(
+    snapshot.preferences.schedule_mode ?? "guided_weekly"
+  );
   const [reviewIntervals, setReviewIntervals] = useState(
     snapshot.preferences.review_intervals_days.join(", ")
   );
@@ -114,6 +117,7 @@ export function SettingsClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         long_break_minutes: Number(longBreakMin),
         long_break_every_cycles: Number(longBreakCycles),
         max_subject_share_percent: Number(maxShare),
+        schedule_mode: scheduleMode,
         review_intervals_days: parsedIntervals,
         algorithm_weights: algWeights,
         readiness_weights: readWeights,
@@ -279,6 +283,17 @@ export function SettingsClient({ snapshot }: { snapshot: WorkspaceSnapshot }) {
               onChange={(e) => setSundayMinutes(e.target.value)}
               className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-white"
             />
+          </div>
+          <div>
+            <label className="block text-slate-300 mb-1">Modo de organização semanal</label>
+            <select
+              value={scheduleMode}
+              onChange={(e) => setScheduleMode(e.target.value as "guided_weekly" | "adaptive")}
+              className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-white"
+            >
+              <option value="guided_weekly">Guia Semanal PPA (Seg–Sex 1 matéria/dia + Simulado diário)</option>
+              <option value="adaptive">Adaptativo livre (equilíbrio por pesos e déficits)</option>
+            </select>
           </div>
           <div>
             <label className="block text-slate-300 mb-1">Intensidade do Domingo</label>

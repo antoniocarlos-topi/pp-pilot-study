@@ -6,6 +6,7 @@ import {
   zonedDateTimeToUtc,
 } from "@/lib/timezone";
 import { aggregateEvaluations } from "@/domain/evaluations-engine";
+import { getDailyPlanForDate } from "@/domain/daily-guide-engine";
 import type {
   ActivityType,
   AlgorithmWeights,
@@ -492,6 +493,13 @@ export function generateAdaptiveSchedule(params: {
     const dayEndLimitMs = cursorMs + totalDayBudget * 60_000;
 
     let studyCycleCount = 0;
+    const scheduleMode = params.preferences.schedule_mode ?? "guided_weekly";
+    const dailyRule = getDailyPlanForDate(dateKey, params.timezone);
+    const guidedDisciplinePriority =
+      dailyRule.subject_code
+        ? boundedPriorities.find((p) => p.code === dailyRule.subject_code) ?? null
+        : null;
+    let dailyMockPlaced = false;
 
     while (
       remainingBudget >= params.preferences.session_minutes &&
@@ -509,22 +517,35 @@ export function generateAdaptiveSchedule(params: {
         continue;
       }
 
-      // Escolhe disciplina que está mais abaixo do seu targetSharePercent até agora
+      // Verifica se este é o último bloco possível do dia (para encerrar o dia com simulado obrigatório no modo guided_weekly)
+      const nextBreakEst =
+        (studyCycleCount + 1) % params.preferences.long_break_every_cycles === 0
+          ? params.preferences.long_break_minutes
+          : params.preferences.short_break_minutes;
+      const hasRoomForAnotherBlockAfterThis =
+        remainingBudget >= params.preferences.session_minutes * 2 + nextBreakEst &&
+        cursorMs + (params.preferences.session_minutes * 2 + nextBreakEst) * 60_000 <= dayEndLimitMs;
+      const isLastStudyBlockOfDay = !hasRoomForAnotherBlockAfterThis;
+
+      // Escolhe disciplina: no modo guided_weekly segue o Plano Semanal (Seg=REG, Ter=MET, Qua=NAV, Qui=TV, Sex=CTA); no modo adaptive usa targetSharePercent
       const totalPlannedSoFar = Math.max(
         1,
         Array.from(plannedMinutesByDiscipline.values()).reduce((s, v) => s + v, 0)
       );
 
       let chosenPriority = boundedPriorities[0];
-      let bestDeficit = -Infinity;
-
-      for (const p of boundedPriorities) {
-        const currentMin = plannedMinutesByDiscipline.get(p.disciplineId) ?? 0;
-        const currentShare = (currentMin / totalPlannedSoFar) * 100;
-        const deficit = p.targetSharePercent - currentShare + p.score * 0.01;
-        if (deficit > bestDeficit) {
-          bestDeficit = deficit;
-          chosenPriority = p;
+      if (scheduleMode === "guided_weekly" && guidedDisciplinePriority) {
+        chosenPriority = guidedDisciplinePriority;
+      } else {
+        let bestDeficit = -Infinity;
+        for (const p of boundedPriorities) {
+          const currentMin = plannedMinutesByDiscipline.get(p.disciplineId) ?? 0;
+          const currentShare = (currentMin / totalPlannedSoFar) * 100;
+          const deficit = p.targetSharePercent - currentShare + p.score * 0.01;
+          if (deficit > bestDeficit) {
+            bestDeficit = deficit;
+            chosenPriority = p;
+          }
         }
       }
 
@@ -551,18 +572,51 @@ export function generateAdaptiveSchedule(params: {
       let objectiveInstruction = "";
       let title = "";
 
-      if (matchingReview) {
+      if (scheduleMode === "guided_weekly" && isLastStudyBlockOfDay && !dailyMockPlaced) {
+        dailyMockPlaced = true;
+        activityType = "aero_mock_exam";
+        if (dailyRule.exam_mode === "mixed") {
+          title = "Simulado Diário PPA — Misto das 5 Matérias (Obrigatório)";
+          objectiveInstruction =
+            "Encerrar o sábado com simulado misto (REG, MET, NAV, TV, CTA), registrar nota, tempo, erros e explicação de cada questão.";
+          chosenTopic = undefined;
+        } else if (dailyRule.exam_mode === "recovery") {
+          title = "Simulado Diário PPA — Curto de Revisão/Recuperação (Obrigatório)";
+          objectiveInstruction =
+            "Encerrar o domingo com simulado curto (misto ou focado nos assuntos com maior taxa de erro) e revisar o gabarito comentado.";
+          chosenTopic = undefined;
+        } else {
+          title = `Simulado Diário PPA — ${chosenPriority.code} (Obrigatório)`;
+          objectiveInstruction = `Terminar o estudo de ${chosenPriority.name} com simulado de ${chosenPriority.code} (5, 10, 20 ou personalizado), conferindo gabarito e explicações.`;
+          chosenTopic =
+            discTopics.find((t) => t.learning_status === "needs_reinforcement") ?? discTopics[0];
+        }
+      } else if (matchingReview) {
         usedReviewIds.add(matchingReview.id);
         activityType = "review";
         chosenTopic = discTopics.find((t) => t.id === matchingReview.topic_id) ??
           params.topics.find((t) => t.id === matchingReview.topic_id);
         title = `Revisão: ${chosenTopic?.title ?? chosenPriority.name}`;
         objectiveInstruction = `Revisar anotações e erros anteriores. Motivo: ${matchingReview.reason}`;
+      } else if (scheduleMode === "guided_weekly" && (dailyRule.exam_mode === "mixed" || dailyRule.exam_mode === "recovery")) {
+        activityType = "review";
+        chosenTopic =
+          discTopics.find((t) => t.learning_status === "needs_reinforcement") ??
+          discTopics.find((t) => t.total_errors > 0) ??
+          discTopics[0];
+        title =
+          dailyRule.exam_mode === "mixed"
+            ? `Revisão Geral (${chosenPriority.code}): ${chosenTopic?.title ?? chosenPriority.name}`
+            : `Revisão Leve (${chosenPriority.code}): ${chosenTopic?.title ?? chosenPriority.name}`;
+        objectiveInstruction =
+          dailyRule.exam_mode === "mixed"
+            ? "Revisar os erros da semana, fórmulas e anotações antes do simulado misto."
+            : "Revisão curta e direcionada dos assuntos com maior taxa de erro.";
       } else if (
         studyCycleCount % 3 === 2 ||
         (chosenPriority.effectiveAccuracy !== null && chosenPriority.effectiveAccuracy < 55)
       ) {
-        // Alterna prática de questões no Aero Simulados (ou simulado no domingo se configurado)
+        // Alterna prática de questões da aula / Aero Simulados
         activityType =
           isSunday && studyCycleCount === 0 && params.preferences.sunday_intensity === "moderate"
             ? "aero_mock_exam"
@@ -573,10 +627,10 @@ export function generateAdaptiveSchedule(params: {
           discTopics[0];
         title =
           activityType === "aero_mock_exam"
-            ? `Simulado no Aero Simulados — ${chosenPriority.code}`
-            : `Questões no Aero Simulados — ${chosenTopic?.title ?? chosenPriority.name}`;
+            ? `Simulado — ${chosenPriority.code}`
+            : `Exercícios do Assunto — ${chosenTopic?.title ?? chosenPriority.name}`;
         objectiveInstruction =
-          "Realizar bloco de questões externas no Aero Simulados e registrar acertos, erros e dificuldades ao final.";
+          "Resolver exercícios do assunto estudado, conferir explicação de cada alternativa e registrar dificuldades.";
       } else {
         // Estudo dirigido de assunto não iniciado, em estudo ou necessitando reforço
         chosenTopic =
@@ -594,11 +648,16 @@ export function generateAdaptiveSchedule(params: {
         objectiveInstruction =
           chosenTopic?.learning_status === "needs_reinforcement"
             ? "Consolidar pontos de erro, revisar conceitos-chave e produzir resumo objetivo."
-            : "Estudar teoria do assunto, registrar anotações e preparar fixação por questões.";
+            : "Estudar teoria do assunto, exemplos resolvidos passo a passo e preparar fixação por exercícios.";
       }
 
       const endMs = cursorMs + sessionMs;
-      const disciplineIdUsed = chosenTopic?.discipline_id ?? chosenPriority.disciplineId;
+      const disciplineIdUsed =
+        scheduleMode === "guided_weekly" &&
+        activityType === "aero_mock_exam" &&
+        (dailyRule.exam_mode === "mixed" || dailyRule.exam_mode === "recovery")
+          ? null
+          : chosenTopic?.discipline_id ?? chosenPriority.disciplineId;
 
       generated.push({
         discipline_id: disciplineIdUsed,
@@ -612,15 +671,20 @@ export function generateAdaptiveSchedule(params: {
         status: "pending",
         title,
         objective_instruction: objectiveInstruction,
-        priority_reason: chosenPriority.reasons.slice(0, 2).join(" • "),
+        priority_reason:
+          scheduleMode === "guided_weekly"
+            ? `${dailyRule.weekday_label}: ${dailyRule.focus_title}`
+            : chosenPriority.reasons.slice(0, 2).join(" • "),
         is_intentional_overlap: false,
       });
 
-      plannedMinutesByDiscipline.set(
-        disciplineIdUsed,
-        (plannedMinutesByDiscipline.get(disciplineIdUsed) ?? 0) +
-          params.preferences.session_minutes
-      );
+      if (disciplineIdUsed) {
+        plannedMinutesByDiscipline.set(
+          disciplineIdUsed,
+          (plannedMinutesByDiscipline.get(disciplineIdUsed) ?? 0) +
+            params.preferences.session_minutes
+        );
+      }
       totalEffectiveStudyMinutes += params.preferences.session_minutes;
       totalReservedMinutes += params.preferences.session_minutes;
       remainingBudget -= params.preferences.session_minutes;
@@ -675,9 +739,12 @@ export function generateAdaptiveSchedule(params: {
   }
 
   const topDisc = boundedPriorities[0];
-  const summary = topDisc
-    ? `Cronograma gerado com foco principal em ${topDisc.name} (${topDisc.targetSharePercent.toFixed(1)}% do tempo planejado, teto de ${params.preferences.max_subject_share_percent}%), garantindo exposição às ${boundedPriorities.length} disciplinas.`
-    : "Nenhuma disciplina ativa encontrada para gerar cronograma.";
+  const isGuided = (params.preferences.schedule_mode ?? "guided_weekly") === "guided_weekly";
+  const summary = !topDisc
+    ? "Nenhuma disciplina ativa encontrada para gerar cronograma."
+    : isGuided
+    ? "Cronograma gerado no modo Guia Semanal PPA (Seg=REG, Ter=MET, Qua=NAV, Qui=TV, Sex=CTA, Sáb=Revisão+Misto, Dom=Recuperação), encerrando todo dia com simulado obrigatório."
+    : `Cronograma gerado com foco principal em ${topDisc.name} (${topDisc.targetSharePercent.toFixed(1)}% do tempo planejado, teto de ${params.preferences.max_subject_share_percent}%), garantindo exposição às ${boundedPriorities.length} disciplinas.`;
 
   return {
     activities: generated,
